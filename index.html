@@ -1,13 +1,1129 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Drift Vector LOS Gate Following</title><style>
-:root{--bg:#0f172a;--p:#122033;--w:#8edbea;--t:#f8fafc;--m:#cbd5e1;--y:#f7d86a;--g:#22c55e;--o:#fb923c;--b:#2563eb;--r:#ef4444;--v:#8b5cf6}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}.wrap{display:grid;grid-template-columns:minmax(720px,1fr) 450px;gap:12px;padding:12px;min-height:100vh}.box{position:relative;border-radius:16px;overflow:hidden;background:#0b1220;box-shadow:0 8px 28px #0008}canvas{width:100%;height:calc(100vh - 24px);display:block;background:var(--w)}.badge{position:absolute;left:12px;top:10px;background:#ffffffd8;color:#0f172a;padding:6px 10px;border-radius:999px;font-size:13px;font-weight:800}.panel{background:var(--p);border-radius:16px;padding:14px;overflow:auto;max-height:calc(100vh - 24px)}h1{font-size:18px;margin:0 0 8px}h2{font-size:14px;margin:15px 0 8px;padding-top:10px;border-top:1px solid #ffffff22}.note{font-size:12px;line-height:1.5;color:var(--m);background:#0b1220;border:1px solid #ffffff16;border-radius:12px;padding:9px;margin:8px 0}.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}label{display:block;font-size:12px;color:var(--m);margin:7px 0 4px;cursor:help}label:hover{color:#fff}.val{float:right;color:#fff;font-weight:800}input,select,button{width:100%;border:1px solid #ffffff26;background:#0b1220;color:var(--t);border-radius:10px;padding:8px;font:inherit}input[type=range]{padding:0;height:27px}button{cursor:pointer;font-weight:800;background:#1e293b}button:hover{background:#334155}.primary{background:#2563eb}.warn{background:#b45309}.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.card{background:#0b1220;border:1px solid #ffffff16;border-radius:12px;padding:8px;min-height:52px}.k{font-size:11px;color:#94a3b8}.v{font-size:14px;font-weight:850;margin-top:3px}.legend{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:#dbeafe}.sw{display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:6px;vertical-align:-2px}table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th,td{border-bottom:1px solid #ffffff16;padding:5px;text-align:right}th:first-child,td:first-child{text-align:left}@media(max-width:1100px){.wrap{grid-template-columns:1fr}.panel{max-height:none}canvas{height:70vh}}
-</style></head><body><div class="wrap"><div class="box"><div class="badge">ゲート生成 + Drift Vector LOS + Dubins復帰</div><canvas id="cv"></canvas></div><div class="panel"><h1 title="weipointotuijyuu2のゲート生成を基準に、Drift Vector LOSとRgate/Rmin分離を入れた検証用です。">weipointotuijyuu2 drift LOS sim</h1><div class="note">制御方式は <b>Drift Vector LOS固定</b> です。実機GPSノイズの再現は最小限にし、制御とゲート生成の相性を見るためのシミュレーションです。</div><div class="row3"><button id="run" class="primary" title="連続実行/一時停止します。">開始</button><button id="step" title="1ステップだけ進めます。">1ステップ</button><button id="reset" title="初期状態へ戻します。">リセット</button></div><div class="row"><button id="cmp" class="warn" title="Rgate/Rminを複数値で比較します。">半径倍率を比較</button><button id="kick" title="船を横方向へずらして復帰性能を見ます。">横外乱を投入</button></div><div class="row"><button id="rec" title="現在姿勢からDubins復帰ゲートを生成します。">手動復帰</button><button id="auto" title="大きく外れた時の自動復帰ON/OFFです。">自動復帰 ON</button></div>
-<h2>基本</h2><div class="row"><label title="船が船首方向に自力で進む速度です。">速度[m/s] <span class="val" id="speedVal"></span><input id="speed" type="range" min="1" max="10" step="0.1" value="4"></label><label title="シミュレーションの早送り倍率です。">時間倍率 <span class="val" id="timeScaleVal"></span><input id="timeScale" type="range" min="1" max="500" step="5" value="120"></label></div><div class="row"><label title="機体の物理的な最小旋回半径。制御入力の最終上限は1/Rminです。">機体Rmin[m] <span class="val" id="rminVal"></span><input id="rmin" type="range" min="20" max="300" step="5" value="90"></label><label title="舵/船体が曲率指令に追従する遅れです。">旋回応答τ[s] <span class="val" id="turnTauVal"></span><input id="turnTau" type="range" min="0.1" max="12" step="0.1" value="2.0"></label></div>
-<h2>ゲート生成</h2><div class="row"><label title="通常ゲート生成半径Rgateを機体Rminの何倍にするか。1.3〜1.5で制御余裕が出やすいです。">Rgate/Rmin <span class="val" id="gateFactorVal"></span><input id="gateFactor" type="range" min="1" max="2.5" step="0.05" value="1.30"></label><label title="ブイから外側へ離す計画距離。4mルール確認用です。">ブイ外側距離[m] <span class="val" id="clearanceVal"></span><input id="clearance" type="range" min="2" max="20" step="0.5" value="4"></label></div><div class="row"><label title="ブイ周り円弧に置くゲート数です。多いほど滑らかですが描画と判定が少し増えます。">円弧ゲート数 <span class="val" id="gateCountVal"></span><input id="gateCount" type="range" min="7" max="25" step="2" value="15"></label><label title="ブイ間をつなぐ整流ゲート数です。">整流ゲート数 <span class="val" id="alignCountVal"></span><input id="alignCount" type="range" min="0" max="12" step="1" value="5"></label></div>
-<h2>外乱</h2><div class="row"><label title="一定流れのX成分。正は画面右方向です。">流れX[m/s] <span class="val" id="currentXVal"></span><input id="currentX" type="range" min="-2.5" max="2.5" step="0.05" value="0"></label><label title="一定流れのY成分。正は画面上方向です。">流れY[m/s] <span class="val" id="currentYVal"></span><input id="currentY" type="range" min="-2.5" max="2.5" step="0.05" value="0.6"></label></div><div class="row"><label title="周期的に揺れる風の強さ。通常は0で一定流れだけ見ます。">周期風[m/s] <span class="val" id="gustVal"></span><input id="gust" type="range" min="0" max="2" step="0.05" value="0"></label><label title="比較実行の最大時間です。">最大時間[s] <span class="val" id="maxTimeVal"></span><input id="maxTime" type="range" min="500" max="8000" step="100" value="3800"></label></div>
-<h2>Drift Vector LOS</h2><label title="外乱ベクトルの推定方法です。実機ではGPS対地速度−船首方向速度を使う想定です。">外乱推定方法<select id="driftSource"><option value="gps" selected>GPS対地速度 − 船首方向速度</option><option value="cross">横ずれ履歴から推定</option></select></label><div class="row"><label title="推定外乱ベクトルを滑らかにする時定数。大きいほどノイズに強いですが反応は遅くなります。">推定フィルタτ[s] <span class="val" id="driftTauVal"></span><input id="driftTau" type="range" min="0.5" max="120" step="0.5" value="8"></label><label title="推定外乱を制御に使う割合。1で推定値をそのまま使います。">外乱補正使用率 <span class="val" id="driftUseVal"></span><input id="driftUse" type="range" min="0" max="1.5" step="0.05" value="1"></label></div><div class="row"><label title="横ずれ履歴推定時の更新ゲインです。GPS方式ではほぼ補助的です。">推定ゲイン <span class="val" id="driftGainVal"></span><input id="driftGain" type="range" min="0" max="0.02" step="0.0005" value="0.004"></label><label title="推定外乱ベクトルの上限です。">推定上限[m/s] <span class="val" id="driftMaxVal"></span><input id="driftMax" type="range" min="0" max="4" step="0.05" value="2"></label></div><div class="row"><label title="GPS速度に混ぜるノイズの簡易モデルです。実機再現ではなく耐性確認用です。">GPS速度ノイズ[m/s] <span class="val" id="gpsNoiseVal"></span><input id="gpsNoise" type="range" min="0" max="1" step="0.02" value="0.05"></label><label title="LOSの横ずれ補正の強さです。">横ずれ補正 <span class="val" id="crossGainVal"></span><input id="crossGain" type="range" min="0" max="1.5" step="0.05" value="1"></label></div><div class="row"><label title="直線区間のLOS注視距離。大きいほど滑らかです。">Lfar[m] <span class="val" id="lookFarVal"></span><input id="lookFar" type="range" min="20" max="240" step="5" value="100"></label><label title="ブイ付近のLOS注視距離。小さいほど強く戻ります。">Lnear[m] <span class="val" id="lookNearVal"></span><input id="lookNear" type="range" min="5" max="120" step="5" value="35"></label></div>
-<h2>復帰</h2><div class="row"><label title="通常追従でこの横ずれを超え続けると復帰候補になります。">復帰横ずれ[m] <span class="val" id="offThVal"></span><input id="offTh" type="range" min="10" max="250" step="5" value="65"></label><label title="緊急復帰を発動する横ずれです。">緊急横ずれ[m] <span class="val" id="emgThVal"></span><input id="emgTh" type="range" min="30" max="350" step="10" value="150"></label></div><div class="row"><label title="横ずれが復帰しきい値を超えてから発動までの継続時間です。">外れ継続[s] <span class="val" id="holdTimeVal"></span><input id="holdTime" type="range" min="0" max="20" step="0.5" value="4"></label><label title="復帰ゲートの最大点間距離です。小さいほど復帰ゲートが密になります。">復帰最大点間[m] <span class="val" id="recSpacingVal"></span><input id="recSpacing" type="range" min="20" max="250" step="10" value="70"></label></div><div class="row"><label title="復帰先探索で何ゲート先まで見るかです。">復帰先探索数 <span class="val" id="searchAheadVal"></span><input id="searchAhead" type="range" min="2" max="30" step="1" value="14"></label><label title="復帰中、この横ずれを超え続けると失敗として再探索します。">復帰失敗ずれ[m] <span class="val" id="recFailVal"></span><input id="recFail" type="range" min="30" max="200" step="5" value="95"></label></div>
-<h2>状態</h2><div class="stats"><div class="card"><div class="k">モード</div><div class="v" id="modeInfo">-</div></div><div class="card"><div class="k">現在ゲート</div><div class="v" id="gateInfo">-</div></div><div class="card"><div class="k">横ずれ</div><div class="v" id="eyInfo">-</div></div><div class="card"><div class="k">Rgate/Rmin</div><div class="v" id="radiusInfo">-</div></div><div class="card"><div class="k">推定外乱</div><div class="v" id="driftInfo">-</div></div><div class="card"><div class="k">実流れ</div><div class="v" id="currentInfo">-</div></div><div class="card"><div class="k">復帰</div><div class="v" id="recoveryInfo">-</div></div><div class="card"><div class="k">時間</div><div class="v" id="timeInfo">-</div></div></div>
-<h2>比較</h2><table id="tbl"><thead><tr><th>条件</th><th>通過</th><th>最大ずれ</th><th>平均ずれ</th><th>最短ブイ</th><th>時間</th></tr></thead><tbody><tr><td colspan="6" style="text-align:left;color:#94a3b8">半径倍率を比較を押すと表示</td></tr></tbody></table><h2>凡例</h2><div class="legend"><div><span class="sw" style="background:#f7d86a"></span>追従パス</div><div><span class="sw" style="background:#64748b"></span>元計画</div><div><span class="sw" style="background:#22c55e"></span>通常ゲート</div><div><span class="sw" style="background:#fb923c"></span>整流</div><div><span class="sw" style="background:#8b5cf6"></span>復帰</div><div><span class="sw" style="background:#ef4444"></span>退避/外乱</div><div><span class="sw" style="background:#2563eb"></span>航跡</div><div><span class="sw" style="background:#111827"></span>船体</div></div></div></div>
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全体コース：Drift Vector LOS + Rgate余裕 + Dubins復帰</title>
+<style>
+:root{
+  --bg:#0f172a; --panel:#111f33; --panel2:#0b1220; --text:#f8fafc; --muted:#cbd5e1;
+  --water:#8edbea; --route:#f7d86a; --gate:#22c55e; --align:#fb923c; --goal:#2563eb;
+  --ship:#111827; --red:#ef4444; --purple:#8b5cf6; --cyan:#06b6d4;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;}
+.wrap{display:grid;grid-template-columns:minmax(720px,1fr) 460px;gap:12px;padding:12px;min-height:100vh;}
+.canvasBox{position:relative;background:var(--panel2);border-radius:16px;overflow:hidden;box-shadow:0 8px 28px #0008;min-height:calc(100vh - 24px);}
+canvas{display:block;width:100%;height:calc(100vh - 24px);background:var(--water);}
+.badge{position:absolute;left:12px;top:10px;background:#ffffffd8;color:#0f172a;padding:6px 10px;border-radius:999px;font-weight:700;font-size:13px;z-index:2;}
+.panel{background:var(--panel);border-radius:16px;padding:14px;overflow:auto;max-height:calc(100vh - 24px);box-shadow:0 8px 28px #0008;}
+h1{font-size:18px;margin:0 0 10px;} h2{font-size:14px;margin:16px 0 8px;color:#e2e8f0;border-top:1px solid #ffffff22;padding-top:12px;}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;} .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;}
+label{display:block;font-size:12px;color:var(--muted);margin:7px 0 4px;cursor:help;}
+label:hover{color:#ffffff;}
+.helpHint{font-size:12px;color:#93c5fd;line-height:1.45;background:#0b1220;border:1px solid #ffffff14;border-radius:12px;padding:8px;margin:8px 0;}
+details{background:#0b1220;border:1px solid #ffffff14;border-radius:12px;padding:8px 10px;margin:10px 0;}
+details summary{cursor:pointer;font-weight:800;color:#e2e8f0;list-style:none;}
+details summary::-webkit-details-marker{display:none;}
+details summary:before{content:'▶';display:inline-block;margin-right:6px;transition:.15s;}
+details[open] summary:before{transform:rotate(90deg);}
+.smallBtn{font-size:12px;padding:6px 8px;}
+input,select,button{width:100%;border:1px solid #ffffff26;background:#0b1220;color:var(--text);border-radius:10px;padding:8px;font:inherit;}
+input[type="range"]{padding:0;height:28px;}
+button{cursor:pointer;background:#1e293b;font-weight:700;} button:hover{background:#334155;}
+button.primary{background:#2563eb;} button.primary:hover{background:#1d4ed8;} button.warn{background:#b45309;} button.warn:hover{background:#92400e;}
+.val{float:right;color:#fff;font-weight:700;}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;}
+.card{background:#0b1220;border:1px solid #ffffff14;border-radius:12px;padding:8px;min-height:55px;}
+.card .k{font-size:11px;color:#94a3b8}.card .v{font-size:15px;font-weight:800;margin-top:4px;}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:#dbeafe}.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-2px;}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;white-space:pre-wrap;background:#0b1220;border:1px solid #ffffff14;border-radius:12px;padding:10px;color:#dbeafe;line-height:1.45;}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;} th,td{border-bottom:1px solid #ffffff16;padding:6px;text-align:right;} th:first-child,td:first-child{text-align:left;} th{color:#cbd5e1;font-weight:700;}
+.note{font-size:12px;color:#cbd5e1;line-height:1.5;margin-top:8px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="canvasBox">
+    <div class="badge">全体コース：Drift Vector LOS + Rgate余裕 + Dubins復帰</div>
+    <canvas id="view"></canvas>
+  </div>
+
+  <div class="panel">
+    <h1 title="現行全体コースのゲート生成・Dubins復帰に、外乱ベクトル推定LOSを統合した確認用です。">全体コース：Drift Vector LOS + 復帰統合シミュレーション</h1>
+    <div class="helpHint">各設定名にカーソルを合わせると説明が出ます。まず見るべき値は <b>ゲート半径倍率</b>、<b>流れX/Y</b>、<b>外乱補正使用率</b>、<b>自動復帰ON/OFF</b> です。</div>
+
+    <div class="row3">
+      <button id="runBtn" class="primary" title="シミュレーションを連続実行または一時停止します。">開始</button>
+      <button id="stepBtn" class="smallBtn" title="1ステップだけ進めます。挙動を細かく確認したいとき用です。">1ステップ</button>
+      <button id="resetBtn" title="機体位置、推定外乱、航跡、通過ゲートを初期化します。">リセット</button>
+    </div>
+    <div class="row">
+      <button id="radiusCompareBtn" class="warn" title="同じ外乱条件で Rgate/Rmin を複数パターン比較します。">半径倍率を比較</button>
+      <button id="disturbBtn" title="現在位置を横方向へずらして、外乱からの復帰を確認します。">横外乱を投入</button>
+    </div>
+    <div class="row">
+      <button id="manualRecoverBtn" title="現在位置・方位から、残りの元ゲート列へ戻るDubins復帰ゲートを手動生成します。">手動復帰再計算</button>
+      <button id="autoRecoveryBtn" title="大きく外れたときに自動でDubins復帰ゲートを生成するかを切り替えます。">自動復帰 ON</button>
+    </div>
+
+    <h2 title="Drift Vector LOSだけを使います。他の制御方式との比較はこの版では行いません。">制御：Drift Vector LOS固定</h2>
+    <div class="note">この版では制御方式を Drift Vector LOS のみに固定しています。全体コースのゲート列生成と追従制御を一体で確認します。</div>
+
+    <h2 title="船の基本的な運動性能とシミュレーション表示速度です。">基本設定</h2>
+    <div class="row">
+      <label title="船が自力で前へ進む速度です。GPS対地速度ではなく、船首方向に出せる船速として扱います。">速度[m/s] <span class="val" id="speedVal"></span><input id="speed" type="range" min="1" max="10" step="0.1" value="4"></label>
+      <label title="表示上の再生速度です。制御性能そのものには影響しません。大きくすると早送りになります。">時間倍率 <span class="val" id="timeScaleVal"></span><input id="timeScale" type="range" min="1" max="500" step="5" value="120"></label>
+    </div>
+    <div class="row">
+      <label title="機体が物理的に出せる最小旋回半径です。制御指令の最終上限は 1/Rmin で決まります。ゲート生成半径とは別です。">機体Rmin[m] <span class="val" id="rminVal"></span><input id="rmin" type="range" min="20" max="300" step="5" value="90"></label>
+      <label title="舵や船体が曲率指令へ追従する遅れです。大きいほど曲がり始めが遅く、オーバーシュートしやすくなります。">旋回応答τ[s] <span class="val" id="turnTauVal"></span><input id="turnTau" type="range" min="0.1" max="12" step="0.1" value="2.0"></label>
+    </div>
+
+    <h2 title="Rminぴったりではなく、少し大回りなゲート列を作って制御余裕を確保する設定です。">ゲート半径余裕</h2>
+    <div class="row">
+      <label title="ゲート生成に使う旋回半径 Rgate を、機体Rminの何倍にするかです。1.0は限界ぎりぎり、1.3〜1.5は制御余裕を持たせる設定です。">ゲート半径倍率 Rgate/Rmin <span class="val" id="gateRadiusFactorVal"></span><input id="gateRadiusFactor" type="range" min="1.00" max="2.50" step="0.05" value="1.30"></label>
+      <label title="ブイからどれだけ外側を通すかの計画距離です。4mルールの確認用。大きいほどブイから離れます。">4m計画距離[m] <span class="val" id="clearanceVal"></span><input id="clearance" type="range" min="2" max="20" step="0.5" value="4"></label>
+    </div>
+    <div class="helpHint">ここで変えるのは<b>ゲート生成の半径</b>だけです。制御入力は今まで通り、機体の物理上限 <b>1/Rmin</b> まで使えます。</div>
+
+    <h2 title="実際の横流れ・風・水流をシミュレーションに与えます。">外乱</h2>
+    <div class="row">
+      <label title="世界座標X方向の一定流れです。正は画面右方向、負は画面左方向に流します。">流れX[m/s] <span class="val" id="currentXVal"></span><input id="currentX" type="range" min="-2.5" max="2.5" step="0.05" value="0.00"></label>
+      <label title="世界座標Y方向の一定流れです。正は地図上の上方向、負は下方向に流します。">流れY[m/s] <span class="val" id="currentYVal"></span><input id="currentY" type="range" min="-2.5" max="2.5" step="0.05" value="0.60"></label>
+    </div>
+    <div class="row">
+      <label title="時間とともに変化する風・波のような外乱です。0なら一定流れだけになります。">周期風強さ[m/s] <span class="val" id="gustVal"></span><input id="gust" type="range" min="0" max="2" step="0.05" value="0.00"></label>
+      <label title="半径倍率比較やオフライン計算を何秒まで走らせるかです。到達前に止まる場合は増やします。">比較最大時間[s] <span class="val" id="maxTimeVal"></span><input id="maxTime" type="range" min="500" max="8000" step="100" value="3800"></label>
+    </div>
+
+    <h2 title="GPS速度や横ずれ履歴から、世界座標の外乱ベクトル drift.x/y を推定します。">外乱ベクトル推定</h2>
+    <label title="GPSが使える前提なら『GPS対地速度−船首方向速度』がおすすめです。GPS速度が不安定な場合の代替として横ずれ履歴推定があります。">外乱推定方法
+      <select id="driftSource" title="外乱ベクトル drift をどの情報から作るかを選びます。">
+        <option value="gps" selected>GPS対地速度 − 船首方向速度</option>
+        <option value="cross">横ずれ履歴から推定</option>
+      </select>
+    </label>
+    <div class="row">
+      <label title="外乱推定をどれくらい速く更新するかです。横ずれ履歴推定のときに主に効きます。GPS方式ではフィルタτの影響が大きいです。">外乱推定ゲイン <span class="val" id="driftGainVal"></span><input id="driftGain" type="range" min="0" max="0.020" step="0.0005" value="0.0040"></label>
+      <label title="推定外乱ベクトルをどれくらい滑らかにするかです。小さいほど反応が速く、大きいほどノイズに強いです。">推定フィルタτ[s] <span class="val" id="driftTauVal"></span><input id="driftTau" type="range" min="0.5" max="120" step="0.5" value="8.0"></label>
+    </div>
+    <div class="row">
+      <label title="推定外乱ベクトルの最大値です。GPSノイズや誤推定で大きくなりすぎるのを防ぎます。">外乱推定上限[m/s] <span class="val" id="driftMaxVal"></span><input id="driftMax" type="range" min="0" max="4" step="0.05" value="2.0"></label>
+      <label title="推定した外乱を制御にどれくらい使うかです。0で補正なし、1で推定値をそのまま使用、1以上で強めに補正します。">外乱補正使用率 <span class="val" id="driftUseVal"></span><input id="driftUse" type="range" min="0" max="1.5" step="0.05" value="1.0"></label>
+    </div>
+    <div class="row">
+      <label title="GPS対地速度に混ぜるノイズ量です。実機GPSが荒い場合を再現します。">GPS速度ノイズ[m/s] <span class="val" id="gpsNoiseVal"></span><input id="gpsNoise" type="range" min="0" max="1.0" step="0.02" value="0.05"></label>
+      <label title="LOSの横ずれ補正そのものの強さです。大きいほど経路へ戻ろうとしますが、強すぎると蛇行しやすくなります。">横ずれ補正強さ <span class="val" id="driftCrossVal"></span><input id="driftCross" type="range" min="0" max="1.5" step="0.05" value="1.0"></label>
+    </div>
+
+    <details>
+      <summary title="普段は触らなくてよい詳細設定です。動きが不安定なときだけ開いて調整します。">詳細設定：LOS・ゲート密度・表示範囲</summary>
+      <h2 title="LOSの注視距離を調整します。小さいほど強く戻り、大きいほど滑らかになります。">LOS詳細</h2>
+      <div class="row">
+        <label title="直線区間で使うLOS注視距離です。大きいほど滑らか、小さいほど横ずれへの反応が強くなります。">直線注視 Lfar[m] <span class="val" id="lookFarVal"></span><input id="lookFar" type="range" min="20" max="240" step="5" value="100"></label>
+        <label title="ブイ付近で使うLOS注視距離です。小さいほど急カーブで内側へ戻りやすくなりますが、蛇行しやすくなります。">ブイ付近注視 Lnear[m] <span class="val" id="lookNearVal"></span><input id="lookNear" type="range" min="5" max="120" step="5" value="35"></label>
+      </div>
+      <div class="row">
+        <label title="ブイからこの距離以内に入ると、注視距離を Lfar から Lnear に近づけます。">短縮開始距離[m] <span class="val" id="nearRadiusVal"></span><input id="nearRadius" type="range" min="40" max="500" step="10" value="180"></label>
+        <label title="横ずれが大きいときに注視距離を短くする係数です。大きいほど強く戻ります。">LOS横ずれ短縮係数 <span class="val" id="losErrReduceVal"></span><input id="losErrReduce" type="range" min="0" max="1.5" step="0.05" value="0.45"></label>
+      </div>
+      <div class="row">
+        <label title="方位誤差を曲率指令に変換する全体ゲインです。強すぎると蛇行、弱すぎると戻りが遅くなります。">曲率ゲイン <span class="val" id="gainVal"></span><input id="gain" type="range" min="0.2" max="3.0" step="0.05" value="1.00"></label>
+        <label title="射影点から何m先を見て局所接線方向を作るかです。小さいと局所的、大きいと滑らかな方向になります。">局所接線 ds[m] <span class="val" id="tangentDsVal"></span><input id="tangentDs" type="range" min="5" max="120" step="5" value="35"></label>
+      </div>
+      <div class="row">
+        <label title="現在ゲートよりどれだけ先まで注視点を許すかです。大きいほど先を見ますが、ゲートを飛ばすような挙動になりやすいです。">次ゲート先読み[m] <span class="val" id="gateLeadVal"></span><input id="gateLead" type="range" min="0" max="300" step="10" value="80"></label>
+        <label title="ゲート通過判定の横幅です。小さいほど厳密、大きいほど通過扱いになりやすいです。">ゲート通過幅[m] <span class="val" id="gateWidthVal"></span><input id="gateWidth" type="range" min="8" max="80" step="1" value="36"></label>
+      </div>
+
+      <h2 title="ゲートの密度や表示する局所範囲を調整します。">ゲート生成詳細</h2>
+      <div class="row">
+        <label title="Fブイ周りの円弧部分に置くゲート数です。多いほど経路が細かくなりますが、通過判定も細かくなります。">円弧ゲート数 <span class="val" id="gateCountVal"></span><input id="gateCount" type="range" min="5" max="25" step="2" value="15"></label>
+        <label title="F周りの円弧をどれくらい広く取るかです。100%が基準、増やすと進入・離脱を長めに整えます。">円弧角度倍率[%] <span class="val" id="arcScaleVal"></span><input id="arcScale" type="range" min="60" max="140" step="5" value="100"></label>
+      </div>
+      <div class="row">
+        <label title="円弧ゲート前後に姿勢を整えるための整流ゲートを何個入れるかです。">整流ゲート数 <span class="val" id="alignCountVal"></span><input id="alignCount" type="range" min="0" max="10" step="1" value="4"></label>
+        <label title="全体図の表示余白です。大きいほどコース外側まで広く表示します。">表示余白[m] <span class="val" id="localArmVal"></span><input id="localArm" type="range" min="100" max="800" step="20" value="250"></label>
+      </div>
+      <div class="row">
+        <label title="整流ゲートを作る曲線の長さ上限です。大きいほど進入・離脱がゆるやかになります。">整流長さ上限[m] <span class="val" id="alignLengthVal"></span><input id="alignLength" type="range" min="20" max="500" step="10" value="160"></label>
+      </div>
+      <h2 title="大きく外れたときに、現在位置・方位から元ゲート列へ戻る一時ゲートを作るための条件です。">外乱復帰詳細</h2>
+      <div class="row">
+        <label title="これ以上の横ずれになるとWARNING状態として扱います。すぐ復帰はせず、通常追従で戻れるか見ます。">注意横ずれ[m] <span class="val" id="softThresholdVal"></span><input id="softThreshold" type="range" min="5" max="160" step="5" value="35"></label>
+        <label title="この横ずれが一定時間続くと、Dubins復帰ゲートを生成します。">復帰横ずれ[m] <span class="val" id="offThresholdVal"></span><input id="offThreshold" type="range" min="10" max="260" step="5" value="85"></label>
+      </div>
+      <div class="row">
+        <label title="この横ずれを超えたら、継続時間を待たずに復帰ゲートを生成します。">緊急横ずれ[m] <span class="val" id="emergencyThresholdVal"></span><input id="emergencyThreshold" type="range" min="30" max="400" step="10" value="170"></label>
+        <label title="復帰横ずれを超えた状態が何秒続いたら復帰を発動するかです。">外れ継続[s] <span class="val" id="holdTimeVal"></span><input id="holdTime" type="range" min="0" max="15" step="0.5" value="3.0"></label>
+      </div>
+      <div class="row">
+        <label title="次ゲートへ近づけない状態がこの時間続くと復帰を発動します。">停滞判定[s] <span class="val" id="stuckTimeVal"></span><input id="stuckTime" type="range" min="3" max="60" step="1" value="18"></label>
+        <label title="次ゲートへ近づいたと判定する改善量です。小さいほど停滞判定が敏感になります。">改善判定[m] <span class="val" id="improveMarginVal"></span><input id="improveMargin" type="range" min="1" max="40" step="1" value="6"></label>
+      </div>
+      <div class="row">
+        <label title="復帰先候補を現在の元ゲート番号から何個先まで探索するかです。大きいほど遠い復帰先も検討します。">復帰先探索数 <span class="val" id="searchAheadVal"></span><input id="searchAhead" type="range" min="2" max="40" step="1" value="14"></label>
+        <label title="Dubins復帰経路上に最低何個の復帰ゲートを置くかです。">復帰ゲート数 <span class="val" id="recoveryCountVal"></span><input id="recoveryCount" type="range" min="3" max="24" step="1" value="9"></label>
+      </div>
+      <div class="row">
+        <label title="復帰ゲート間隔の上限です。経路が長い場合、この値より間隔が大きくならないようにゲート数を増やします。">復帰最大点間[m] <span class="val" id="recoveryLengthVal"></span><input id="recoveryLength" type="range" min="20" max="320" step="10" value="70"></label>
+        <label title="復帰中にこの横ずれを超え続けると復帰失敗とします。">復帰失敗ずれ[m] <span class="val" id="recoveryFailThresholdVal"></span><input id="recoveryFailThreshold" type="range" min="20" max="220" step="5" value="100"></label>
+      </div>
+      <div class="row">
+        <label title="復帰失敗ずれを超えた状態が何秒続いたら失敗扱いにするかです。">失敗ずれ継続[s] <span class="val" id="recoveryHoldTimeVal"></span><input id="recoveryHoldTime" type="range" min="0" max="15" step="0.5" value="5.0"></label>
+        <label title="復帰開始直後はまだ経路に乗っていないため、この時間だけ失敗判定を緩めます。">復帰開始猶予[s] <span class="val" id="recoveryGraceVal"></span><input id="recoveryGrace" type="range" min="0" max="20" step="0.5" value="5.0"></label>
+      </div>
+      <div class="row">
+        <label title="復帰中に進行・接近が止まったとみなす時間です。">復帰停滞[s] <span class="val" id="recoveryStuckTimeVal"></span><input id="recoveryStuckTime" type="range" min="3" max="60" step="1" value="22"></label>
+        <label title="復帰経路に入ってからこの時間を超えると失敗扱いにします。">復帰最大時間[s] <span class="val" id="recoveryMaxTimeVal"></span><input id="recoveryMaxTime" type="range" min="20" max="240" step="5" value="110"></label>
+      </div>
+      <div class="row">
+        <label title="復帰失敗時に、別の復帰先を何回まで再計算するかです。">連続再計算許容 <span class="val" id="maxRetryVal"></span><input id="maxRetry" type="range" min="0" max="5" step="1" value="1"></label>
+        <label title="安全退避時に、最寄りブイから離れる方向へどれだけ進むかです。ブイ危険距離を0にすると退避はほぼ使いません。">退避距離[m] <span class="val" id="escapeDistanceVal"></span><input id="escapeDistance" type="range" min="20" max="240" step="10" value="90"></label>
+      </div>
+      <div class="row">
+        <label title="復帰完了後、この時間だけ次の自動復帰発動を待ちます。">復帰後待機[s] <span class="val" id="cooldownVal"></span><input id="cooldown" type="range" min="0" max="30" step="1" value="3"></label>
+        <label title="ブイにこの距離より近づくと安全退避を発動します。0なら無効です。">ブイ危険距離[m] <span class="val" id="buoyDangerVal"></span><input id="buoyDanger" type="range" min="0" max="40" step="1" value="0"></label>
+      </div>
+    </details>
+
+    <h2>状態</h2>
+    <div class="stats">
+      <div class="card"><div class="k">モード</div><div class="v" id="modeInfo">-</div></div>
+      <div class="card"><div class="k">現在ゲート</div><div class="v" id="gateInfo">-</div></div>
+      <div class="card"><div class="k">横ずれ e_y</div><div class="v" id="eyInfo">-</div></div>
+      <div class="card"><div class="k">経過時間</div><div class="v" id="timeInfo">-</div></div>
+      <div class="card"><div class="k">最大横ずれ</div><div class="v" id="maxOffInfo">-</div></div>
+      <div class="card"><div class="k">平均横ずれ</div><div class="v" id="meanOffInfo">-</div></div>
+      <div class="card"><div class="k">元ゲート進捗</div><div class="v" id="passInfo">-</div></div>
+      <div class="card"><div class="k">ブイ最小接近</div><div class="v" id="minBuoyInfo">-</div></div>
+      <div class="card"><div class="k">復帰先</div><div class="v" id="rejoinInfo">-</div></div>
+      <div class="card"><div class="k">復帰監視</div><div class="v" id="recoveryInfo">-</div></div>
+      <div class="card"><div class="k">実外乱ベクトル</div><div class="v" id="currentInfo">-</div></div>
+      <div class="card"><div class="k">推定外乱ベクトル</div><div class="v" id="driftInfo">-</div></div>
+      <div class="card"><div class="k">Rgate / Rmin</div><div class="v" id="radiusInfo">-</div></div>
+      <div class="card"><div class="k">曲率余裕</div><div class="v" id="marginInfo">-</div></div>
+    </div>
+
+    <h2>比較結果</h2>
+    <table id="compareTable">
+      <thead><tr><th>比較対象</th><th>成功</th><th>最大ずれ</th><th>平均ずれ</th><th>最小ブイ</th><th>距離</th><th>時間</th><th>蛇行</th></tr></thead>
+      <tbody><tr><td colspan="8" style="text-align:left;color:#94a3b8">「半径倍率を比較」を押すと表示します。</td></tr></tbody>
+    </table>
+
+    <h2>凡例</h2>
+    <div class="legend">
+      <div><span class="sw" style="background:#f7d86a"></span>ゲート列パス</div>
+      <div><span class="sw" style="background:#22c55e"></span>Rgate円弧ゲート</div>
+      <div><span class="sw" style="background:#fb923c"></span>整流ゲート</div>
+      <div><span class="sw" style="background:#a855f7"></span>復帰ゲート</div>
+      <div><span class="sw" style="background:#dc2626"></span>安全退避ゲート</div>
+      <div><span class="sw" style="background:#ef4444"></span>ブイ/計画円</div>
+      <div><span class="sw" style="background:#2563eb"></span>Drift Vector LOSの航跡</div>
+      <div><span class="sw" style="background:#8b5cf6"></span>LOS参照/投影</div>
+    </div>
+    <div class="note">この版は全体コースの通常ゲート生成とDrift Vector LOS追従を統合した第1確認版です。機体の物理最小旋回半径 Rmin と、ゲート生成に使う旋回半径 Rgate を分離しています。制御入力は物理上限 1/Rmin まで使えますが、通常ゲート列は Rgate = Rmin × 倍率 で少し大回りに作ります。現行版のDubins復帰・安全退避はまだ入れず、まず通常ゲート列を外乱下で追えるかを見るための版です。実機のGNSS低速ノイズなどは主目的ではないため、補足程度の簡略モデルにしています。</div>
+    <div class="mono">制御の流れ:
+1. 現在位置をゲート列パスへ射影
+2. 射影点 s と少し先 s+ds から局所接線 gamma を作る
+3. e_y = dot(P_ship - P_proj, n)
+4. Drift Vector LOS: v_des = v*t - v*(e_y/L)*n - drift
+5. drift は GPS対地速度−船首方向速度、または横ずれ履歴から世界座標ベクトルとして推定
+6. psi_ref = atan2(v_des.y, v_des.x)
+7. psi_err から曲率指令を作る
+8. 最後だけ物理上限として |kappa| <= 1/Rmin_vehicle で制限
+9. ゲート生成は Rgate = Rmin_vehicle × gateRadiusFactor を使用</div>
+  </div>
+</div>
+
 <script>
-const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),$=id=>document.getElementById(id);let W=1,H=1,scale=1,cx=0,cy=0,running=false,last=performance.now(),auto=true,basePath=[],route=[],gates=[],orig=[],path=[],cum=[],sim=null,compare=[];const ids=['speed','timeScale','rmin','turnTau','gateFactor','clearance','gateCount','alignCount','currentX','currentY','gust','maxTime','driftTau','driftUse','driftGain','driftMax','gpsNoise','crossGain','lookFar','lookNear','offTh','emgTh','holdTime','recSpacing','searchAhead','recFail'];const raw={A:[136.07198,35.45327],B:[136.07399,35.44437],C:[136.07628,35.43214],D:[136.09377,35.42587],E:[136.12038,35.42542],F:[136.14585,35.43055],G:[136.12081,35.44150],H:[136.09429,35.44196]},names=['A','B','C','D','E','F','G','H','C','B','A'],ev=['B往路','C往路','D','E','F','G','H','C復路','B復路'],TMP={REC:'recovery',ESC:'escape'};function v(id){return +$(id).value}function rad(a){return a*Math.PI/180}function deg(a){return a*180/Math.PI}function add(a,b){return{x:a.x+b.x,y:a.y+b.y}}function sub(a,b){return{x:a.x-b.x,y:a.y-b.y}}function mul(a,s){return{x:a.x*s,y:a.y*s}}function dot(a,b){return a.x*b.x+a.y*b.y}function cross(a,b){return a.x*b.y-a.y*b.x}function len(a){return Math.hypot(a.x,a.y)}function dist(a,b){return len(sub(a,b))}function norm(a){let L=len(a);return L<1e-9?{x:1,y:0}:{x:a.x/L,y:a.y/L}}function left(a){return{x:-a.y,y:a.x}}function ang(a){return Math.atan2(a.y,a.x)}function wrap(a){while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a}function clamp(x,a,b){return Math.max(a,Math.min(b,x))}function Rmin(){return v('rmin')}function Rgate(){return Rmin()*v('gateFactor')}function kmax(){return 1/Math.max(Rmin(),1e-6)}function speed(){return v('speed')}function C(t){let g=v('gust');return{x:v('currentX')+g*Math.sin(.035*t),y:v('currentY')+g*Math.cos(.027*t+1.1)}}function project(){let vals=Object.values(raw),lat0=vals.reduce((s,p)=>s+p[1],0)/vals.length,lon0=vals.reduce((s,p)=>s+p[0],0)/vals.length,kx=111320*Math.cos(rad(lat0)),ky=110574;let pts={};for(let k in raw)pts[k]={base:k,x:(raw[k][0]-lon0)*kx,y:(raw[k][1]-lat0)*ky};route=names.map((n,i)=>({...pts[n],seq:i}))}function choose(tc,vin,vout){let vm=norm(add(vin,vout)),best=1,be=1e9;for(let o of [1,-1]){let t={x:-Math.sin(tc)*o,y:Math.cos(tc)*o},e=Math.abs(wrap(ang(t)-ang(vm)));if(e<be){be=e;best=o}}return best}function buoySet(i,label){let Pp=route[i-1],P=route[i],Pn=route[i+1],clear=v('clearance'),R=Rgate(),N=v('gateCount'),vin=norm(sub(P,Pp)),vout=norm(sub(Pn,P)),rp=norm(sub(Pp,P)),rn=norm(sub(Pn,P)),b=add(rp,rn);if(len(b)<1e-9)b=mul(left(vout),cross(vin,vout)>=0?1:-1);b=norm(b);let n=mul(b,-1),contact=add(P,mul(n,clear)),center=add(P,mul(n,clear-R)),tc=ang(sub(contact,center)),o=choose(tc,vin,vout),ti=ang(vin)-o*Math.PI/2,to=ang(vout)-o*Math.PI/2,s0=o*wrap(ti-tc),s1=o*wrap(to-tc);if(s0>0)s0-=2*Math.PI;if(s1<0)s1+=2*Math.PI;if(Math.abs(s0)<.105)s0=-.105;if(Math.abs(s1)<.105)s1=.105;let set=[];for(let k=0;k<N;k++){let q=N==1?.5:k/(N-1),s=q<=.5?s0*(1-q/.5):s1*((q-.5)/.5),th=tc+o*s;set.push({x:center.x+R*Math.cos(th),y:center.y+R*Math.sin(th),theta:0,label:`${label} ${k+1}/${N}`,kind:'buoy',origIdx:-1})}for(let k=0;k<set.length;k++)set[k].theta=k<set.length-1?ang(sub(set[k+1],set[k])):ang(sub(set[k],set[k-1]));return set}function herm(P0,P1,m0,m1,t){let t2=t*t,t3=t2*t;return{x:(2*t3-3*t2+1)*P0.x+(t3-2*t2+t)*m0.x+(-2*t3+3*t2)*P1.x+(t3-t2)*m1.x,y:(2*t3-3*t2+1)*P0.y+(t3-2*t2+t)*m0.y+(-2*t3+3*t2)*P1.y+(t3-t2)*m1.y}}function herd(P0,P1,m0,m1,t){let t2=t*t;return{x:(6*t2-6*t)*P0.x+(3*t2-4*t+1)*m0.x+(-6*t2+6*t)*P1.x+(3*t2-2*t)*m1.x,y:(6*t2-6*t)*P0.y+(3*t2-4*t+1)*m0.y+(-6*t2+6*t)*P1.y+(3*t2-2*t)*m1.y}}function align(a,b,c,label){let out=[],d=dist(a,b);if(c<=0||d<1e-6)return out;let u0={x:Math.cos(a.theta),y:Math.sin(a.theta)},u1={x:Math.cos(b.theta),y:Math.sin(b.theta)},L=Math.min(.42*d,160),m0=mul(u0,L),m1=mul(u1,L);for(let k=1;k<=c;k++){let t=k/(c+1),p=herm(a,b,m0,m1,t),vv=herd(a,b,m0,m1,t);out.push({x:p.x,y:p.y,theta:ang(vv),label:`${label}整流 ${k}/${c}`,kind:'align',origIdx:-1})}return out}function build(){project();orig=[];let sets=[];for(let i=1;i<route.length-1;i++)sets.push(buoySet(i,ev[i-1]));for(let i=0;i<sets.length;i++){orig.push(...sets[i]);if(i<sets.length-1)orig.push(...align(sets[i].at(-1),sets[i+1][0],v('alignCount'),ev[i]))}let goal=route.at(-1),last=orig.at(-1);orig.push({x:goal.x,y:goal.y,theta:ang(sub(goal,last)),label:'Aゴール',kind:'goal',origIdx:-1});orig.forEach((g,i)=>g.origIdx=i);gates=orig.slice();repath(route[0]);fit()}function cumulate(p){let c=[0],s=0;for(let i=1;i<p.length;i++){s+=dist(p[i-1],p[i]);c.push(s)}c.total=s;return c}function repath(start){path=[{x:start.x,y:start.y,theta:start.psi||0},...gates];cum=cumulate(path)}function sample(s){s=clamp(s,0,cum.total);for(let i=1;i<path.length;i++)if(cum[i]>=s){let a=path[i-1],b=path[i],q=(s-cum[i-1])/Math.max(cum[i]-cum[i-1],1e-9);return{x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q,s}}return{...path.at(-1),s:cum.total}}function proj(p,near=true,ag=0){let i0=1,i1=path.length-1;if(near){i0=Math.max(1,ag);i1=Math.min(path.length-1,ag+9)}let best={d:1e18,s:0,q:path[0],seg:0};for(let i=i0;i<=i1;i++){let a=path[i-1],b=path[i],vv=sub(b,a),w=sub(p,a),t=clamp(dot(w,vv)/Math.max(dot(vv,vv),1e-9),0,1),q=add(a,mul(vv,t)),d=dist(p,q),s=cum[i-1]+dist(a,b)*t;if(d<best.d)best={d,s,q,seg:i-1}}return best}function lookL(s){let far=v('lookFar'),near=v('lookNear'),best=1e9;for(let i=1;i<route.length-1;i++)best=Math.min(best,dist(s,route[i]));let q=clamp(best/180,0,1);return near*(1-q)+far*q}function makeShip(){return{x:route[0].x,y:route[0].y,psi:ang(sub(orig[0],route[0])),kappa:0,r:0,activeGate:0,nextOrigIdx:0,time:0,trail:[],drift:{x:0,y:0},mode:'NORMAL',modeText:'通常追従',recN:0,recoveries:0,failures:0,offTimer:0,recOffTimer:0,lastRejoin:'-',metrics:{max:0,sum:0,n:0,minBuoy:1e9},debug:null}}function nearestBuoy(p){let bd=1e9;for(let i=1;i<route.length-1;i++)bd=Math.min(bd,dist(p,route[i]));return bd}function frame(s){let P=proj(s,true,s.activeGate),ds=clamp(14,.03*cum.total,60),p0=sample(P.s),p1=sample(P.s+ds),t=norm(sub(p1,p0)),n=left(t),ey=dot(sub(s,P.q),n),L=lookL(s);return{P,p0,p1,t,n,ey,L}}function noise(t){return (Math.sin(12.9898*t+78.233)*43758.5453%1-.5)*2}function updDrift(s,dt,f){let cur=C(s.time),src=$('driftSource').value,dm;if(src==='gps'){let ns=v('gpsNoise');dm={x:cur.x+ns*noise(s.time),y:cur.y+ns*noise(s.time+9)}}else{let k=v('driftGain');dm={x:s.drift.x+k*f.ey*f.n.x*dt*speed(),y:s.drift.y+k*f.ey*f.n.y*dt*speed()}}let a=dt/(v('driftTau')+dt);s.drift.x+=a*(dm.x-s.drift.x);s.drift.y+=a*(dm.y-s.drift.y);let m=len(s.drift),mx=v('driftMax');if(mx>0&&m>mx)s.drift=mul(s.drift,mx/m)}function control(s,dt){let f=frame(s);updDrift(s,dt,f);let L=Math.max(f.L,1),lat=v('crossGain')*speed()*f.ey/L,dUse=v('driftUse'),des={x:speed()*f.t.x-lat*f.n.x-dUse*s.drift.x,y:speed()*f.t.y-lat*f.n.y-dUse*s.drift.y};let psiRef=ang(des),err=wrap(psiRef-s.psi),k=1.15*2*Math.sin(err)/L;s.debug={...f,psiRef};return clamp(k,-kmax(),kmax())}function adv(s,dt){let vv=speed(),r=s.r,p0=s.psi;if(Math.abs(r)<1e-9){s.x+=vv*Math.cos(p0)*dt;s.y+=vv*Math.sin(p0)*dt}else{let p1=wrap(p0+r*dt);s.x+=(vv/r)*(Math.sin(p1)-Math.sin(p0));s.y+=-(vv/r)*(Math.cos(p1)-Math.cos(p0));s.psi=p1}let c=C(s.time);s.x+=c.x*dt;s.y+=c.y*dt;s.time+=dt}sfunction=null;function gateFrame(g){return{nx:Math.cos(g.theta),ny:Math.sin(g.theta),px:-Math.sin(g.theta),py:Math.cos(g.theta)}}function lateral(p,g){let f=gateFrame(g);return(p.x-g.x)*f.px+(p.y-g.y)*f.py}function along(p,g){let f=gateFrame(g);return(p.x-g.x)*f.nx+(p.y-g.y)*f.ny}function pass(s,prev){if(s.activeGate>=gates.length)return;let g=gates[s.activeGate],a0=along(prev,g),a1=along(s,g),hit=false;if(a0<=0&&a1>=0){let den=a0-a1,t=Math.abs(den)>1e-9?clamp(a0/den,0,1):1,q={x:prev.x+(s.x-prev.x)*t,y:prev.y+(s.y-prev.y)*t};hit=Math.abs(lateral(q,g))<(g.kind?24:14)}if(hit||dist(s,g)<(g.kind?25:15)){s.activeGate++;if(g.origIdx>=0)s.nextOrigIdx=Math.max(s.nextOrigIdx,g.origIdx+1);if(s.mode!=='NORMAL'&&s.activeGate>=s.recN){s.mode='NORMAL';s.modeText='復帰完了→通常';gates=orig.slice(s.nextOrigIdx);repath(s);s.activeGate=0;s.recN=0}}}function step(s,dt){if(s.activeGate>=gates.length)return;let prev={x:s.x,y:s.y},kc=control(s,dt),a=1-Math.exp(-dt/Math.max(.05,v('turnTau')));s.kappa+=a*(kc-s.kappa);s.kappa=clamp(s.kappa,-kmax(),kmax());s.r=speed()*s.kappa;adv(s,dt);s.trail.push({x:s.x,y:s.y});if(s.trail.length>5000)s.trail.shift();pass(s,prev);let f=frame(s),ao=Math.abs(f.ey);s.metrics.max=Math.max(s.metrics.max,ao);s.metrics.sum+=ao;s.metrics.n++;s.metrics.minBuoy=Math.min(s.metrics.minBuoy,nearestBuoy(s));if(auto&&s.mode==='NORMAL'){if(ao>v('offTh'))s.offTimer+=dt;else s.offTimer=0;if(ao>v('emgTh')||s.offTimer>v('holdTime'))triggerRecovery(s,'自動復帰')}else if(s.mode!=='NORMAL'){if(ao>v('recFail'))s.recOffTimer+=dt;else s.recOffTimer=0;if(s.recOffTimer>5){s.failures++;triggerRecovery(s,'復帰再探索')}}}function m2(a){a=a%(2*Math.PI);return a<0?a+2*Math.PI:a}function dubParams(A,B,d,type){let sa=Math.sin(A),sb=Math.sin(B),ca=Math.cos(A),cb=Math.cos(B),cab=Math.cos(A-B),tmp,p2,p;if(type==='LSL'){tmp=d+sa-sb;p2=2+d*d-2*cab+2*d*(sa-sb);if(p2<0)return null;tmp=Math.atan2(cb-ca,tmp);return[m2(-A+tmp),Math.sqrt(p2),m2(B-tmp)]}if(type==='RSR'){tmp=d-sa+sb;p2=2+d*d-2*cab+2*d*(-sa+sb);if(p2<0)return null;tmp=Math.atan2(ca-cb,tmp);return[m2(A-tmp),Math.sqrt(p2),m2(-B+tmp)]}if(type==='LSR'){p2=-2+d*d+2*cab+2*d*(sa+sb);if(p2<0)return null;p=Math.sqrt(p2);tmp=Math.atan2(-ca-cb,d+sa+sb)-Math.atan2(-2,p);return[m2(-A+tmp),p,m2(-B+tmp)]}if(type==='RSL'){p2=-2+d*d+2*cab-2*d*(sa+sb);if(p2<0)return null;p=Math.sqrt(p2);tmp=Math.atan2(ca+cb,d-sa-sb)-Math.atan2(2,p);return[m2(A-tmp),p,m2(B-tmp)]}return null}function dub(start,tgt,R){let dx=(tgt.x-start.x)/R,dy=(tgt.y-start.y)/R,c=Math.cos(start.theta),s=Math.sin(start.theta),x=c*dx+s*dy,y=-s*dx+c*dy,phi=wrap(tgt.theta-start.theta),d=Math.hypot(x,y),th=Math.atan2(y,x),A=m2(-th),B=m2(phi-th),best=null;for(let typ of ['LSL','RSR','LSR','RSL']){let p=dubParams(A,B,d,typ);if(!p)continue;let total=(p[0]+p[1]+p[2])*R;if(!best||total<best.total)best={type:typ,params:p,total,R,start}}return best}function advDub(p,mode,l){let{x,y,psi}=p;if(mode==='S')x+=l*Math.cos(psi),y+=l*Math.sin(psi);else if(mode==='L')x+=Math.sin(psi+l)-Math.sin(psi),y+=-Math.cos(psi+l)+Math.cos(psi),psi=wrap(psi+l);else x+=Math.sin(psi)-Math.sin(psi-l),y+=Math.cos(psi-l)-Math.cos(psi),psi=wrap(psi-l);return{x,y,psi}}function poseDub(pl,d){let rem=d/pl.R,p={x:0,y:0,psi:0},m=pl.type.split('');for(let i=0;i<3;i++){let take=Math.min(rem,pl.params[i]);if(take>0)p=advDub(p,m[i],take);rem-=take;if(rem<=0)break}let c=Math.cos(pl.start.theta),s=Math.sin(pl.start.theta);return{x:pl.start.x+pl.R*(c*p.x-s*p.y),y:pl.start.y+pl.R*(s*p.x+c*p.y),theta:wrap(pl.start.theta+p.psi)}}function triggerRecovery(s,reason){let st=s.nextOrigIdx,end=Math.min(orig.length-1,st+v('searchAhead')),best=st,bs=1e18;for(let j=st;j<=end;j++){let g=orig[j],pl=dub({x:s.x,y:s.y,theta:s.psi},{x:g.x,y:g.y,theta:g.theta},Rmin());if(!pl)continue;let sc=pl.total+Math.abs(wrap(ang(sub(g,s))-s.psi))*35+(j-st)*15;if(sc<bs){bs=sc;best=j}}let target=orig[best],pl=dub({x:s.x,y:s.y,theta:s.psi},{x:target.x,y:target.y,theta:target.theta},Rmin());if(!pl)return;let n=Math.min(60,Math.max(4,Math.ceil(pl.total/v('recSpacing')))),rec=[];for(let k=1;k<=n;k++){let p=poseDub(pl,pl.total*k/(n+1));rec.push({x:p.x,y:p.y,theta:p.theta,label:`復帰 ${k}/${n}`,kind:TMP.REC,origIdx:-1})}gates=[...rec,...orig.slice(best)];repath(s);s.activeGate=0;s.recN=rec.length;s.mode='RECOVERY';s.modeText=`復帰:${reason}`;s.recoveries++;s.lastRejoin=`${best+1}:${target.label}`;s.recOffTimer=0}function fit(){let all=[...route,...orig],xs=all.map(p=>p.x),ys=all.map(p=>p.y);cx=(Math.min(...xs)+Math.max(...xs))/2;cy=(Math.min(...ys)+Math.max(...ys))/2;let span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))+400;scale=Math.min(W,H)*.88/span}function rebuild(){build();sim=makeShip();sim.trail=[{x:sim.x,y:sim.y}];compare=[]}function reset(){rebuild();draw();ui()}function runOffline(factor){let save=$('gateFactor').value;$('gateFactor').value=factor.toFixed(2);build();let s=makeShip();for(let i=0;i<v('maxTime')/0.2&&s.activeGate<gates.length;i++)step(s,.2);let r={factor,pass:s.nextOrigIdx,total:orig.length,max:s.metrics.max,mean:s.metrics.sum/Math.max(1,s.metrics.n),min:s.metrics.minBuoy,time:s.time,trail:s.trail.slice()};$('gateFactor').value=save;build();return r}function compareRadius(){compare=[1,1.15,1.3,1.5,1.8,2.2].map(runOffline);reset();$('tbl').querySelector('tbody').innerHTML=compare.map(r=>`<tr><td>R×${r.factor.toFixed(2)}</td><td>${r.pass}/${r.total}</td><td>${r.max.toFixed(1)}m</td><td>${r.mean.toFixed(1)}m</td><td>${r.min.toFixed(1)}m</td><td>${r.time.toFixed(0)}s</td></tr>`).join('')}function resize(){W=cv.width=cv.clientWidth*devicePixelRatio;H=cv.height=cv.clientHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);W=cv.clientWidth;H=cv.clientHeight;fit();draw()}function X(x){return W/2+(x-cx)*scale}function Y(y){return H/2-(y-cy)*scale}function S(d){return d*scale}function pathDraw(a,col,w,dash=[],al=1){if(a.length<2)return;ctx.save();ctx.globalAlpha=al;ctx.strokeStyle=col;ctx.lineWidth=w;ctx.setLineDash(dash);ctx.beginPath();ctx.moveTo(X(a[0].x),Y(a[0].y));for(let i=1;i<a.length;i++)ctx.lineTo(X(a[i].x),Y(a[i].y));ctx.stroke();ctx.restore()}function drawGate(g){let f=gateFrame(g),col=g.kind==='align'?'#fb923c':g.kind===TMP.REC?'#8b5cf6':g.kind==='goal'?'#2563eb':'#22c55e';ctx.save();ctx.strokeStyle=col;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(X(g.x-f.px*5),Y(g.y-f.py*5));ctx.lineTo(X(g.x+f.px*5),Y(g.y+f.py*5));ctx.stroke();ctx.fillStyle=col;ctx.beginPath();ctx.arc(X(g.x),Y(g.y),Math.max(3,S(1.4)),0,7);ctx.fill();ctx.restore()}function draw(){ctx.fillStyle='#8edbea';ctx.fillRect(0,0,W,H);ctx.save();ctx.strokeStyle='rgba(255,255,255,.25)';ctx.lineWidth=1;for(let x=Math.floor((cx-W/2/scale)/500)*500;x<cx+W/2/scale;x+=500){ctx.beginPath();ctx.moveTo(X(x),0);ctx.lineTo(X(x),H);ctx.stroke()}for(let y=Math.floor((cy-H/2/scale)/500)*500;y<cy+H/2/scale;y+=500){ctx.beginPath();ctx.moveTo(0,Y(y));ctx.lineTo(W,Y(y));ctx.stroke()}ctx.restore();pathDraw([{x:route[0]?.x||0,y:route[0]?.y||0},...orig],'#64748b',3,[8,6],.5);pathDraw(path,'#f7d86a',6,[],.9);for(let p of route){ctx.fillStyle='#ef4444';ctx.beginPath();ctx.arc(X(p.x),Y(p.y),5,0,7);ctx.fill();ctx.fillStyle='#7f1d1d';ctx.font='12px system-ui';ctx.fillText(p.base,X(p.x)+7,Y(p.y)-7)}for(let g of gates)if(!sim||dist(g,sim)<900)drawGate(g);if(compare.length)for(let r of compare)pathDraw(r.trail,'#111827',2,[],.25);if(sim){pathDraw(sim.trail,'#2563eb',4,[],.95);let d=sim.debug;if(d){pathDraw([sim,d.p0],'#8b5cf6',2,[5,4],.9);pathDraw([sim,{x:sim.x+80*Math.cos(d.psiRef),y:sim.y+80*Math.sin(d.psiRef)}],'#7c3aed',3)}ctx.save();ctx.translate(X(sim.x),Y(sim.y));ctx.rotate(-sim.psi);ctx.fillStyle='#111827';ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(16,0);ctx.lineTo(-11,-8);ctx.lineTo(-6,0);ctx.lineTo(-11,8);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();let c=C(sim.time),dr=sim.drift;arrow(22,H-40,c,'実流れ','#111827');arrow(22,H-90,dr,'推定','#047857')}}function arrow(x,y,a,txt,col){ctx.save();ctx.translate(x,y);ctx.fillStyle='rgba(255,255,255,.8)';ctx.fillRect(-10,-25,155,40);ctx.fillStyle=col;ctx.font='12px system-ui';ctx.fillText(`${txt} ${len(a).toFixed(2)}m/s`,0,-8);ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,8);ctx.lineTo(a.x*35,-a.y*35+8);ctx.stroke();ctx.beginPath();ctx.arc(a.x*35,-a.y*35+8,4,0,7);ctx.fill();ctx.restore()}function ui(){for(let id of ids){let el=$(id+'Val');if(el)el.textContent=(+$(id).value).toFixed((+$(id).step<1)?2:0)}if(!sim)return;let f=sim.debug||frame(sim);$('modeInfo').textContent=`${sim.mode} ${auto?'':'/自動OFF'}`;$('gateInfo').textContent=sim.activeGate>=gates.length?'完了':`${sim.activeGate+1}/${gates.length}`;$('eyInfo').textContent=`${(f.ey||0).toFixed(1)}m`;$('radiusInfo').textContent=`${Rgate().toFixed(1)} / ${Rmin().toFixed(1)}m`;$('driftInfo').textContent=`(${sim.drift.x.toFixed(2)},${sim.drift.y.toFixed(2)})`;$('currentInfo').textContent=`(${C(sim.time).x.toFixed(2)},${C(sim.time).y.toFixed(2)})`;$('recoveryInfo').textContent=`${sim.recoveries}回 / ${sim.lastRejoin}`;$('timeInfo').textContent=`${sim.time.toFixed(1)}s`}function loop(t){let dt=Math.min(.1,(t-last)/1000);last=t;if(running&&sim){let rem=dt*v('timeScale');while(rem>1e-9&&sim.activeGate<gates.length){let d=Math.min(.2,rem);rem-=d;step(sim,d)}}draw();ui();requestAnimationFrame(loop)}$('run').onclick=()=>{running=!running;$('run').textContent=running?'一時停止':'開始';last=performance.now()};$('step').onclick=()=>{step(sim,.25);draw();ui()};$('reset').onclick=reset;$('cmp').onclick=compareRadius;$('kick').onclick=()=>{let f=frame(sim);sim.x+=f.n.x*60;sim.y+=f.n.y*60;sim.modeText='横外乱'};$('rec').onclick=()=>triggerRecovery(sim,'手動');$('auto').onclick=()=>{auto=!auto;$('auto').textContent=auto?'自動復帰 ON':'自動復帰 OFF';ui()};for(let id of ids){$(id).oninput=ui;if(['rmin','gateFactor','clearance','gateCount','alignCount'].includes(id))$(id).onchange=reset}$('driftSource').onchange=()=>{sim.drift={x:0,y:0}};addEventListener('resize',resize);resize();reset();requestAnimationFrame(loop);
-</script></body></html>
+'use strict';
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d');
+const $ = id => document.getElementById(id);
+const controlIds = [
+  'speed','timeScale','rmin','gateRadiusFactor','turnTau','lookFar','lookNear','nearRadius','losErrReduce','gain','tangentDs','gateLead','gateWidth',
+  'driftGain','driftTau','driftMax','driftUse','gpsNoise','driftCross','currentX','currentY','gust','maxTime','localArm','clearance','gateCount','arcScale','alignCount','alignLength',
+  'softThreshold','offThreshold','emergencyThreshold','holdTime','stuckTime','improveMargin','searchAhead','recoveryCount','recoveryLength','recoveryFailThreshold','recoveryHoldTime','recoveryGrace','recoveryStuckTime','recoveryMaxTime','maxRetry','escapeDistance','cooldown','buoyDanger'
+];
+const modeNames = { drift:'Drift Vector LOS' };
+const modeColors = { drift:'#047857', active:'#2563eb' };
+
+const raw = {
+  A:{lon:136.07198,lat:35.45327}, B:{lon:136.07399,lat:35.44437}, C:{lon:136.07628,lat:35.43214}, D:{lon:136.09377,lat:35.42587},
+  E:{lon:136.12038,lat:35.42542}, F:{lon:136.14585,lat:35.43055}, G:{lon:136.12081,lat:35.44150}, H:{lon:136.09429,lat:35.44196}
+};
+// 全体コース版。A→B→C→D→E→F→G→H→C→B→A を通過する。
+const routeNames = ['A','B','C','D','E','F','G','H','C','B','A'];
+const eventLabels = ['B往路','C往路','D','E','F','G','H','C復路','B復路'];
+
+let pts={}, route=[], eventGroups=[], originalGates=[], originalPath=[], path=[], cum=[], totalLen=0;
+let sim, running=false, lastFrame=performance.now(), view={cx:0,cy:0,span:1,scale:1};
+let autoRecovery=true;
+const NAV_MODE={NORMAL:'NORMAL',WARNING:'WARNING',RECOVERY:'RECOVERY',SAFE_ESCAPE:'SAFE_ESCAPE'};
+const TEMP_KIND={NONE:'none',RECOVERY:'recovery',ESCAPE:'escape'};
+let compareRuns=[];
+
+function value(id){ return Number($(id).value); }
+function add(a,b){return {x:a.x+b.x,y:a.y+b.y};}
+function sub(a,b){return {x:a.x-b.x,y:a.y-b.y};}
+function mul(a,s){return {x:a.x*s,y:a.y*s};}
+function dot(a,b){return a.x*b.x+a.y*b.y;}
+function cross(a,b){return a.x*b.y-a.y*b.x;}
+function len(v){return Math.hypot(v.x,v.y);}
+function dist(a,b){return len(sub(a,b));}
+function norm(v){const L=len(v);return L<1e-9?{x:0,y:0}:{x:v.x/L,y:v.y/L};}
+function left(v){return {x:-v.y,y:v.x};}
+function angleOf(v){return Math.atan2(v.y,v.x);}
+function wrap(a){while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a;}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function lerp(a,b,t){return a+(b-a)*t;}
+function rad(v){return v*Math.PI/180;}
+function deg(v){return v*180/Math.PI;}
+function Rmin(){return Math.max(1e-6,value('rmin'));}
+function RminVehicle(){return Rmin();}
+function Rgate(){return Math.max(RminVehicle(), RminVehicle()*value('gateRadiusFactor'));}
+function maxKappa(){return 1/RminVehicle();}
+function pathKappa(){return 1/Rgate();}
+function limitVector(v, maxLen){
+  const L=Math.hypot(v.x,v.y);
+  if(maxLen<=0) return {x:0,y:0};
+  if(L>maxLen && L>1e-9) return {x:v.x*maxLen/L, y:v.y*maxLen/L};
+  return v;
+}
+function noisy(v, amp){ return v + amp*(Math.random()*2-1); }
+
+function resize(){
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(300, Math.floor(rect.width*dpr));
+  canvas.height = Math.max(300, Math.floor(rect.height*dpr));
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  drawAll();
+}
+window.addEventListener('resize', resize);
+
+function projectPoints(){
+  const vals=Object.values(raw);
+  const lat0=vals.reduce((a,p)=>a+p.lat,0)/vals.length;
+  const lon0=vals.reduce((a,p)=>a+p.lon,0)/vals.length;
+  const ky=110574;
+  const kx=111320*Math.cos(lat0*Math.PI/180);
+  const out={};
+  for(const [k,p] of Object.entries(raw)) out[k]={name:k,x:(p.lon-lon0)*kx,y:(p.lat-lat0)*ky};
+  return out;
+}
+function makeRoute(){
+  pts=projectPoints();
+  route=routeNames.map((name,i)=>({...pts[name],base:name,seq:i}));
+}
+
+function chooseOrient(thetaCenter, vin, vout){
+  let vm=norm(add(vin,vout)); if(len(vm)<1e-9) vm=vout;
+  let best=1, bestErr=1e9;
+  for(const orient of [1,-1]){
+    const tang={x:-Math.sin(thetaCenter)*orient,y:Math.cos(thetaCenter)*orient};
+    const err=Math.abs(wrap(angleOf(tang)-angleOf(vm)));
+    if(err<bestErr){bestErr=err; best=orient;}
+  }
+  return best;
+}
+function makeBuoyGateSet(i,label){
+  const Pprev=route[i-1], P=route[i], Pnext=route[i+1];
+  const clear=value('clearance'), R=Rgate(), N=Math.max(3, Math.round(value('gateCount'))), arcScale=value('arcScale')/100;
+  const vin=norm(sub(P,Pprev)), vout=norm(sub(Pnext,P));
+  const rprev=norm(sub(Pprev,P)), rnext=norm(sub(Pnext,P));
+  let bsmall=add(rprev,rnext);
+  if(len(bsmall)<1e-9){ const s=cross(vin,vout)>=0?1:-1; bsmall=mul(left(vout),s); }
+  bsmall=norm(bsmall);
+  const n=mul(bsmall,-1);
+  const contact=add(P,mul(n,clear));
+  const center=add(P,mul(n,clear-R));
+  const thetaCenter=angleOf(sub(contact,center));
+  const orient=chooseOrient(thetaCenter,vin,vout);
+  const thetaIn=angleOf(vin)-orient*Math.PI/2;
+  const thetaOut=angleOf(vout)-orient*Math.PI/2;
+  let sIn=orient*wrap(thetaIn-thetaCenter);
+  let sOut=orient*wrap(thetaOut-thetaCenter);
+  if(sIn>0) sIn-=2*Math.PI;
+  if(sOut<0) sOut+=2*Math.PI;
+  const minHalf=rad(6);
+  if(Math.abs(sIn)<minHalf) sIn=-minHalf;
+  if(Math.abs(sOut)<minHalf) sOut=minHalf;
+  sIn*=arcScale; sOut*=arcScale;
+  eventGroups.push({label,base:P.base,buoy:P,center,contact,R,clear,thetaCenter,orient,sIn,sOut});
+  const set=[];
+  for(let k=0;k<N;k++){
+    const q=N===1?0.5:k/(N-1);
+    let s;
+    if(q<=0.5){const u=q/0.5; s=sIn*(1-u);} else {const u=(q-0.5)/0.5; s=sOut*u;}
+    const th=thetaCenter+orient*s;
+    set.push({x:center.x+R*Math.cos(th),y:center.y+R*Math.sin(th),theta:0,label:`${label} ${k+1}/${N}`,kind:'buoy',eventLabel:label,origIdx:-1});
+  }
+  for(let k=0;k<set.length;k++) set[k].theta = k<set.length-1 ? angleOf(sub(set[k+1],set[k])) : angleOf(sub(set[k],set[k-1]));
+  return set;
+}
+function hermite(P0,P1,m0,m1,t){
+  const t2=t*t,t3=t2*t;
+  const h00=2*t3-3*t2+1,h10=t3-2*t2+t,h01=-2*t3+3*t2,h11=t3-t2;
+  return {x:h00*P0.x+h10*m0.x+h01*P1.x+h11*m1.x, y:h00*P0.y+h10*m0.y+h01*P1.y+h11*m1.y};
+}
+function hermiteD(P0,P1,m0,m1,t){
+  const t2=t*t;
+  const h00=6*t2-6*t,h10=3*t2-4*t+1,h01=-6*t2+6*t,h11=3*t2-2*t;
+  return {x:h00*P0.x+h10*m0.x+h01*P1.x+h11*m1.x, y:h00*P0.y+h10*m0.y+h01*P1.y+h11*m1.y};
+}
+function mod2pi(a){a=a%(2*Math.PI); return a<0?a+2*Math.PI:a;}
+function dubinsParams(alpha,beta,d,type){
+  const sa=Math.sin(alpha), sb=Math.sin(beta), ca=Math.cos(alpha), cb=Math.cos(beta), cab=Math.cos(alpha-beta);
+  let tmp,p2,p;
+  if(type==='LSL'){tmp=d+sa-sb; p2=2+d*d-2*cab+2*d*(sa-sb); if(p2<0) return null; tmp=Math.atan2(cb-ca,tmp); return [mod2pi(-alpha+tmp), Math.sqrt(p2), mod2pi(beta-tmp)];}
+  if(type==='RSR'){tmp=d-sa+sb; p2=2+d*d-2*cab+2*d*(-sa+sb); if(p2<0) return null; tmp=Math.atan2(ca-cb,tmp); return [mod2pi(alpha-tmp), Math.sqrt(p2), mod2pi(-beta+tmp)];}
+  if(type==='LSR'){p2=-2+d*d+2*cab+2*d*(sa+sb); if(p2<0) return null; p=Math.sqrt(p2); tmp=Math.atan2(-ca-cb,d+sa+sb)-Math.atan2(-2,p); return [mod2pi(-alpha+tmp), p, mod2pi(-beta+tmp)];}
+  if(type==='RSL'){p2=-2+d*d+2*cab-2*d*(sa+sb); if(p2<0) return null; p=Math.sqrt(p2); tmp=Math.atan2(ca+cb,d-sa-sb)-Math.atan2(2,p); return [mod2pi(alpha-tmp), p, mod2pi(beta-tmp)];}
+  if(type==='RLR'){tmp=(6-d*d+2*cab+2*d*(sa-sb))/8; if(Math.abs(tmp)>1) return null; p=mod2pi(2*Math.PI-Math.acos(tmp)); const t=mod2pi(alpha-Math.atan2(ca-cb,d-sa+sb)+p/2); const q=mod2pi(alpha-beta-t+p); return [t,p,q];}
+  if(type==='LRL'){tmp=(6-d*d+2*cab+2*d*(-sa+sb))/8; if(Math.abs(tmp)>1) return null; p=mod2pi(2*Math.PI-Math.acos(tmp)); const t=mod2pi(-alpha-Math.atan2(ca-cb,d+sa-sb)+p/2); const q=mod2pi(beta-alpha-t+p); return [t,p,q];}
+  return null;
+}
+function dubinsPlan(start,target,R){
+  const dx=(target.x-start.x)/R, dy=(target.y-start.y)/R, c=Math.cos(start.theta), ss=Math.sin(start.theta);
+  const x=c*dx+ss*dy, y=-ss*dx+c*dy, phi=wrap(target.theta-start.theta);
+  const d=Math.hypot(x,y), th=Math.atan2(y,x), alpha=mod2pi(-th), beta=mod2pi(phi-th);
+  const types=['LSL','RSR','LSR','RSL','RLR','LRL']; let best=null;
+  for(const type of types){const prm=dubinsParams(alpha,beta,d,type); if(!prm) continue; const total=(prm[0]+prm[1]+prm[2])*R; if(!best || total<best.total) best={type,params:prm,total,R,start};}
+  return best;
+}
+function advanceDubinsLocal(pose,mode,l){
+  let {x,y,psi}=pose;
+  if(mode==='S'){x+=l*Math.cos(psi); y+=l*Math.sin(psi);}
+  else if(mode==='L'){x+=Math.sin(psi+l)-Math.sin(psi); y+=-Math.cos(psi+l)+Math.cos(psi); psi=wrap(psi+l);}
+  else if(mode==='R'){x+=Math.sin(psi)-Math.sin(psi-l); y+=Math.cos(psi-l)-Math.cos(psi); psi=wrap(psi-l);}
+  return {x,y,psi};
+}
+function poseOnDubins(plan,distAlong){
+  const modes=plan.type.split(''), R=plan.R; let remain=distAlong/R; let pose={x:0,y:0,psi:0};
+  for(let i=0;i<3;i++){const seg=plan.params[i]; const take=Math.min(remain,seg); if(take>0) pose=advanceDubinsLocal(pose,modes[i],take); remain-=take; if(remain<=1e-9) break;}
+  const c=Math.cos(plan.start.theta), ss=Math.sin(plan.start.theta);
+  return {x:plan.start.x+R*(c*pose.x-ss*pose.y), y:plan.start.y+R*(ss*pose.x+c*pose.y), theta:wrap(plan.start.theta+pose.psi)};
+}
+function poseOnEscapeFallbackArc(startPose,escapeTheta,escapeDist,R,sAlong){
+  const dpsi=wrap(escapeTheta-startPose.theta); const sign=dpsi>=0?1:-1; const turnAng=Math.abs(dpsi); const arcLen=turnAng*R; const k=sign/R;
+  if(sAlong<=arcLen && arcLen>1e-9){const q=sAlong/R; const th=wrap(startPose.theta+sign*q); return {x:startPose.x+(1/k)*(Math.sin(th)-Math.sin(startPose.theta)), y:startPose.y-(1/k)*(Math.cos(th)-Math.cos(startPose.theta)), theta:th};}
+  let base;
+  if(arcLen>1e-9){const th=wrap(startPose.theta+sign*turnAng); base={x:startPose.x+(1/k)*(Math.sin(th)-Math.sin(startPose.theta)), y:startPose.y-(1/k)*(Math.cos(th)-Math.cos(startPose.theta)), theta:th};}
+  else base={x:startPose.x,y:startPose.y,theta:startPose.theta};
+  const straight=Math.max(0,sAlong-arcLen); return {x:base.x+straight*Math.cos(escapeTheta), y:base.y+straight*Math.sin(escapeTheta), theta:escapeTheta};
+}
+
+function makeAlignGates(a,b,count,limit,label){
+  const out=[]; if(count<=0) return out;
+  const d=dist(a,b); if(d<1e-6) return out;
+  const u0={x:Math.cos(a.theta),y:Math.sin(a.theta)}, u1={x:Math.cos(b.theta),y:Math.sin(b.theta)};
+  const L=Math.min(0.42*d,limit);
+  const m0=mul(u0,L), m1=mul(u1,L);
+  for(let k=1;k<=count;k++){
+    const t=k/(count+1), p=hermite(a,b,m0,m1,t), v=hermiteD(a,b,m0,m1,t);
+    out.push({x:p.x,y:p.y,theta:angleOf(v),label:`${label}整流 ${k}/${count}`,kind:'align',origIdx:-1});
+  }
+  return out;
+}
+function buildOriginalGates(){
+  eventGroups=[];
+  const sets=[];
+  for(let i=1;i<route.length-1;i++) sets.push(makeBuoyGateSet(i,eventLabels[i-1]));
+  const all=[];
+  const ac=Math.round(value('alignCount')), al=value('alignLength');
+  for(let i=0;i<sets.length;i++){
+    for(const g of sets[i]) all.push(g);
+    if(i<sets.length-1){
+      const aligns=makeAlignGates(sets[i][sets[i].length-1],sets[i+1][0],ac,al,eventLabels[i]);
+      for(const g of aligns) all.push(g);
+    }
+  }
+  const goal=route[route.length-1];
+  const last=all[all.length-1];
+  all.push({x:goal.x,y:goal.y,theta:angleOf(sub(goal,last)),label:'Aゴール',kind:'goal',eventLabel:'Aゴール',origIdx:-1});
+  all.forEach((g,i)=>{g.origIdx=i; if(!g.label) g.label=`G${i+1}`;});
+  originalGates=all;
+  originalPath=[route[0],...originalGates];
+  path=originalPath;
+  cum=computeCum(path); totalLen=cum.total;
+}
+function computeCum(poly){
+  const c=[0]; let s=0;
+  for(let i=1;i<poly.length;i++){s+=dist(poly[i-1],poly[i]); c.push(s);}
+  c.total=s; return c;
+}
+function rebuildShipPath(s, startPoint=null){
+  const st=startPoint || s.pathStart || route[0];
+  s.path=[{x:st.x,y:st.y,theta:Number.isFinite(st.theta)?st.theta:s.psi,label:'path start',kind:'start'}, ...s.gates];
+  s.cum=computeCum(s.path); s.totalLen=s.cum.total;
+}
+function activateShipPath(s){
+  if(!s || !s.path || !s.cum){path=originalPath; cum=computeCum(path); totalLen=cum.total; return;}
+  path=s.path; cum=s.cum; totalLen=s.totalLen;
+}
+function isFinished(s){return !s || s.activeGate>=s.gates.length || s.nextOrigIdx>=originalGates.length;}
+function normalizeToRemainingOriginal(s){
+  s.nextOrigIdx=clamp(Math.round(Number.isFinite(s.nextOrigIdx)?s.nextOrigIdx:0),0,originalGates.length);
+  s.gates=originalGates.slice(s.nextOrigIdx);
+  s.activeGate=0;
+  s.pathStart={x:s.x,y:s.y,theta:s.psi};
+  rebuildShipPath(s,s.pathStart); activateShipPath(s);
+}
+
+function sampleAtS(s){
+  s=clamp(s,0,totalLen);
+  for(let i=1;i<path.length;i++){
+    if(cum[i]>=s){
+      const a=path[i-1], b=path[i];
+      const q=(s-cum[i-1])/Math.max(cum[i]-cum[i-1],1e-9);
+      return {x:lerp(a.x,b.x,q),y:lerp(a.y,b.y,q),s,seg:i-1};
+    }
+  }
+  const p=path[path.length-1]; return {x:p.x,y:p.y,s:totalLen,seg:path.length-2};
+}
+function gateS(idx){ return cum[Math.min(idx+1,cum.length-1)] || 0; }
+function projectToPath(p, activeGate=0, local=true){
+  let i0=1, i1=path.length-1;
+  if(local){i0=Math.max(1,activeGate); i1=Math.min(path.length-1,activeGate+10);}
+  let best={d:Infinity,s:0,q:path[0],seg:0,t:0};
+  for(let i=i0;i<=i1;i++){
+    const a=path[i-1], b=path[i], v=sub(b,a), w=sub(p,a);
+    const tt=clamp(dot(w,v)/Math.max(dot(v,v),1e-9),0,1);
+    const q=add(a,mul(v,tt)); const d=dist(p,q); const s=cum[i-1]+dist(a,b)*tt;
+    if(d<best.d) best={d,s,q,seg:i-1,t:tt};
+  }
+  return best;
+}
+function nearestBuoy(p){
+  let best=null, d=Infinity;
+  const seen=new Set();
+  for(let i=1;i<route.length-1;i++){
+    const key=route[i].base; if(seen.has(key)) continue; seen.add(key);
+    const di=dist(p,route[i]); if(di<d){d=di; best=route[i];}
+  }
+  return {buoy:best,d};
+}
+function effectiveLookahead(p, ey=0){
+  const far=value('lookFar'), near=value('lookNear'), radius=Math.max(1,value('nearRadius'));
+  const d=nearestBuoy(p).d;
+  const q=clamp(d/radius,0,1);
+  let L=near*(1-q)+far*q;
+  L -= value('losErrReduce')*Math.abs(ey);
+  return clamp(L, Math.max(5,near*0.45), Math.max(far,near));
+}
+function localPathFrame(shipState){
+  activateShipPath(shipState);
+  const proj=projectToPath(shipState, shipState.activeGate, true);
+  const ds=Math.max(1,value('tangentDs'));
+  const p0=sampleAtS(proj.s);
+  const p1=sampleAtS(Math.min(totalLen, proj.s+ds));
+  let t=norm(sub(p1,p0));
+  if(len(t)<1e-9 && proj.seg+1<path.length) t=norm(sub(path[proj.seg+1],path[proj.seg]));
+  const n=left(t);
+  const ey=dot(sub(shipState,p0),n);
+  const gamma=angleOf(t);
+  return {proj,p0,p1,t,n,ey,gamma};
+}
+function controlPurePursuit(s, dt){
+  const proj=projectToPath(s,s.activeGate,true);
+  const Ld=effectiveLookahead(s,0);
+  const gateLimit=s.activeGate<s.gates.length ? gateS(s.activeGate)+value('gateLead') : totalLen;
+  const targetS=clamp(proj.s+Ld,0,Math.max(gateLimit,proj.s+5));
+  const target=sampleAtS(Math.min(targetS,totalLen));
+  const desired=angleOf(sub(target,s));
+  const alpha=wrap(desired-s.psi);
+  const distLook=Math.max(dist(s,target),1);
+  let k=value('gain')*2*Math.sin(alpha)/distLook;
+  s.debug={type:'pure', proj, target, ey:localPathFrame(s).ey, psiRef:desired, gamma:desired, L:Ld};
+  return clamp(k,-maxKappa(),maxKappa());
+}
+function losPsiRef(s, dt, integral){
+  const frame=localPathFrame(s);
+  let L=effectiveLookahead(s,frame.ey);
+  let zTerm=0;
+  if(integral){
+    const leakTau=value('leakTau');
+    if(leakTau>0) s.losIntegral *= Math.exp(-dt/leakTau);
+    if(Math.abs(frame.ey) < value('iStop')) s.losIntegral += frame.ey*dt;
+    s.losIntegral = clamp(s.losIntegral, -value('imax'), value('imax'));
+    zTerm = value('ki')*s.losIntegral;
+  }
+  const psiRef = wrap(frame.gamma - Math.atan((frame.ey + zTerm)/Math.max(L,1e-6)));
+  s.debug={type:integral?'ilos':'los', ...frame, target:frame.p1, psiRef, L, zTerm};
+  return psiRef;
+}
+function controlLOS(s,dt,integral=false){
+  const psiRef=losPsiRef(s,dt,integral);
+  const psiErr=wrap(psiRef-s.psi);
+  let k=value('gain')*2*Math.sin(psiErr)/Math.max(value('lookNear'),1);
+  k -= 0.18*s.r/Math.max(value('speed'),1e-6);
+  return clamp(k,-maxKappa(),maxKappa());
+}
+function controlDriftLOS(s,dt){
+  const frame=localPathFrame(s);
+  const L=effectiveLookahead(s,frame.ey);
+  const v=Math.max(0.1,value('speed'));
+  // LOSを速度ベクトルとして書く：v*t - v*(e_y/L)*n
+  // さらに世界座標の外乱推定 drift を引くことで、対地速度が経路へ向くようにする。
+  const crossVel = value('driftCross') * v * frame.ey / Math.max(L,1e-6);
+  let desired={
+    x:v*frame.t.x - crossVel*frame.n.x - value('driftUse')*s.drift.x,
+    y:v*frame.t.y - crossVel*frame.n.y - value('driftUse')*s.drift.y
+  };
+  if(Math.hypot(desired.x,desired.y)<1e-6) desired={x:frame.t.x,y:frame.t.y};
+  const psiRef=angleOf(desired);
+  const psiErr=wrap(psiRef-s.psi);
+  let k=value('gain')*2*Math.sin(psiErr)/Math.max(value('lookNear'),1);
+  k -= 0.18*s.r/Math.max(v,1e-6);
+  s.debug={type:'drift', ...frame, target:frame.p1, psiRef, L, zTerm:0, desired, drift:{...s.drift}};
+  return clamp(k,-maxKappa(),maxKappa());
+}
+function controlByMode(s,dt,mode){
+  // この専用版では制御は常に外乱ベクトル推定LOS。
+  return controlDriftLOS(s,dt);
+}
+function gateFrame(g){return {nx:Math.cos(g.theta),ny:Math.sin(g.theta),px:-Math.sin(g.theta),py:Math.cos(g.theta)};}
+function signedAlong(p,g){const f=gateFrame(g); return (p.x-g.x)*f.nx+(p.y-g.y)*f.ny;}
+function lateral(p,g){const f=gateFrame(g); return (p.x-g.x)*f.px+(p.y-g.y)*f.py;}
+function crossedGate(prev,cur,g){
+  const a0=signedAlong(prev,g), a1=signedAlong(cur,g);
+  if(!(a0<=0 && a1>=0)) return false;
+  const den=a0-a1;
+  const t=Math.abs(den)>1e-9 ? clamp(a0/den,0,1) : 1;
+  const q={x:prev.x+(cur.x-prev.x)*t, y:prev.y+(cur.y-prev.y)*t};
+  const latLimit = g.kind==='goal' ? value('gateWidth')*1.8 : value('gateWidth');
+  return Math.abs(lateral(q,g)) < latLimit;
+}
+function passGate(s,prev){
+  activateShipPath(s);
+  if(s.activeGate>=s.gates.length) return;
+  const g=s.gates[s.activeGate];
+  const nearPass = (g.kind==='goal'||g.kind===TEMP_KIND.RECOVERY||g.kind===TEMP_KIND.ESCAPE) ? value('gateWidth')*1.7 : value('gateWidth')*1.15;
+  const proj=projectToPath(s,s.activeGate,true);
+  const progressPass = proj.s > gateS(s.activeGate) + 0.5*value('gateWidth') && proj.d < 4.0*value('gateWidth');
+  if(crossedGate(prev,s,g) || dist(s,g)<nearPass || progressPass){
+    const passed=g;
+    s.activeGate++;
+    s.offTimer=0; s.stuckTimer=0; s.bestGateDist=Infinity;
+    if(passed.origIdx!==undefined && passed.origIdx>=0) s.nextOrigIdx=Math.max(s.nextOrigIdx, passed.origIdx+1);
+    if(s.recoveryMode && s.activeGate>=s.recoveryGateCount){
+      const doneKind=s.tempKind;
+      s.recoveryMode=false; s.tempKind=TEMP_KIND.NONE; s.navMode=NAV_MODE.NORMAL;
+      if(doneKind===TEMP_KIND.ESCAPE){
+        s.modeText='安全退避完了 → 復帰再計算';
+        triggerRecovery(s,'安全退避後', false);
+      }else{
+        if(s.currentRecoveryRejoin>=0) s.nextOrigIdx=Math.max(s.nextOrigIdx, s.currentRecoveryRejoin);
+        s.recoveryCooldown=value('cooldown'); s.recoveryRetryCount=0; s.failedTargets=[];
+        s.modeText='復帰完了 → 通常追従';
+        normalizeToRemainingOriginal(s);
+      }
+    }
+  }
+}
+function findRejoinGate(s){
+  if(originalGates.length===0 || s.nextOrigIdx>=originalGates.length) return -1;
+  const start=Math.max(0,Math.min(originalGates.length-1,Math.round(s.nextOrigIdx)));
+  const end=Math.min(originalGates.length-1,start+Math.round(value('searchAhead')));
+  let bestIdx=start,bestScore=Infinity;
+  const startPose={x:s.x,y:s.y,theta:s.psi};
+  for(let j=start;j<=end;j++){
+    const g=originalGates[j]; if(!g) continue;
+    const targetPose={x:g.x,y:g.y,theta:g.theta};
+    const plan=dubinsPlan(startPose,targetPose,RminVehicle()); if(!plan) continue;
+    const d=dist(s,g);
+    const headingPenalty=Math.abs(wrap(angleOf(sub(g,s))-s.psi))*40;
+    const skipPenalty=(j-start)*15;
+    const tooClosePenalty=Math.max(0,180-d)*0.5;
+    const failedPenalty=s.failedTargets.includes(j)?260:0;
+    const score=plan.total + headingPenalty + skipPenalty + tooClosePenalty + failedPenalty;
+    if(score<bestScore){bestScore=score; bestIdx=j;}
+  }
+  return bestIdx;
+}
+function generateRecoveryGates(s,rejoinIdx){
+  const target=originalGates[rejoinIdx]; if(!target) return [];
+  const startPose={x:s.x,y:s.y,theta:s.psi};
+  const targetPose={x:target.x,y:target.y,theta:target.theta};
+  const plan=dubinsPlan(startPose,targetPose,RminVehicle());
+  if(!plan) return [{x:target.x,y:target.y,theta:target.theta,label:'復帰 fallback',kind:TEMP_KIND.RECOVERY,origIdx:-1}];
+  const minCount=Math.round(value('recoveryCount'));
+  const maxSpacing=Math.max(20,value('recoveryLength'));
+  const count=Math.min(60,Math.max(minCount,Math.ceil(plan.total/maxSpacing)));
+  const out=[];
+  for(let k=1;k<=count;k++){
+    const p=poseOnDubins(plan,plan.total*k/(count+1));
+    out.push({x:p.x,y:p.y,theta:p.theta,label:`復帰 ${k}/${count} ${plan.type}`,kind:TEMP_KIND.RECOVERY,origIdx:-1});
+  }
+  return out;
+}
+function resetRecoveryMetrics(s){
+  s.recoveryStartTime=s.time; s.recoveryOffTimer=0; s.recoveryStuckTimer=0; s.recoveryProgressTimer=0;
+  s.bestRecoveryGateDist=Infinity; s.bestRecoveryS=0; s.lastRecoveryMetric='開始';
+}
+function triggerRecovery(s,reason='手動',fromFailure=false){
+  if(!s || isFinished(s)) return false;
+  if(!fromFailure){s.recoveryRetryCount=0; s.failedTargets=[];}
+  const rejoin=findRejoinGate(s);
+  if(rejoin<0 || rejoin>=originalGates.length){normalizeToRemainingOriginal(s); s.modeText=`復帰対象なし: ${reason}`; return false;}
+  const rec=generateRecoveryGates(s,rejoin);
+  if(!rec.length){s.modeText=`復帰生成失敗: ${reason}`; return false;}
+  s.gates=[...rec,...originalGates.slice(rejoin)];
+  s.pathStart={x:s.x,y:s.y,theta:s.psi};
+  s.recoveryMode=true; s.tempKind=TEMP_KIND.RECOVERY; s.navMode=NAV_MODE.RECOVERY;
+  s.recoveryGateCount=rec.length; s.activeGate=0; s.currentRecoveryRejoin=rejoin;
+  s.lastRejoin=`${rejoin+1}: ${originalGates[rejoin].label}`;
+  s.recoveries++; s.offTimer=0; s.stuckTimer=0; s.bestGateDist=Infinity;
+  resetRecoveryMetrics(s); rebuildShipPath(s,s.pathStart); activateShipPath(s);
+  s.modeText=`復帰再計算: ${reason}`;
+  return true;
+}
+function generateEscapeGates(s,reason='安全退避'){
+  const nb=nearestBuoy(s); let dir={x:Math.cos(s.psi),y:Math.sin(s.psi)};
+  if(nb.buoy && nb.d>1e-6) dir=norm(sub(s,nb.buoy));
+  const escapeDist=value('escapeDistance');
+  const escapeTheta=angleOf(dir);
+  const target={x:s.x+dir.x*escapeDist,y:s.y+dir.y*escapeDist,theta:escapeTheta};
+  const startPose={x:s.x,y:s.y,theta:s.psi};
+  const plan=dubinsPlan(startPose,target,RminVehicle());
+  const maxSpacing=Math.max(20,value('recoveryLength'));
+  const minCount=Math.max(3,Math.min(12,Math.round(value('recoveryCount'))));
+  const fallbackArcLen=Math.abs(wrap(escapeTheta-s.psi))*RminVehicle();
+  const fallbackTotal=fallbackArcLen+escapeDist;
+  const count=plan?Math.min(30,Math.max(minCount,Math.ceil(plan.total/maxSpacing))) : Math.min(30,Math.max(minCount,Math.ceil(fallbackTotal/maxSpacing)));
+  const out=[];
+  for(let k=1;k<=count;k++){
+    let p;
+    if(plan) p=poseOnDubins(plan,plan.total*k/(count+1));
+    else p=poseOnEscapeFallbackArc(startPose,escapeTheta,escapeDist,RminVehicle(),fallbackTotal*k/(count+1));
+    out.push({x:p.x,y:p.y,theta:p.theta,label:`安全退避 ${k}/${count}`,kind:TEMP_KIND.ESCAPE,origIdx:-1});
+  }
+  return out;
+}
+function triggerEscape(s,reason='危険接近'){
+  const esc=generateEscapeGates(s,reason);
+  s.gates=[...esc,...originalGates.slice(s.nextOrigIdx)];
+  s.pathStart={x:s.x,y:s.y,theta:s.psi};
+  s.recoveryMode=true; s.tempKind=TEMP_KIND.ESCAPE; s.navMode=NAV_MODE.SAFE_ESCAPE;
+  s.recoveryGateCount=esc.length; s.activeGate=0; s.lastRejoin='安全退避後に再探索'; s.recoveries++;
+  resetRecoveryMetrics(s); rebuildShipPath(s,s.pathStart); activateShipPath(s);
+  s.modeText=`安全退避: ${reason}`;
+}
+function handleRecoveryFailed(s,reason){
+  s.recoveryFailures++; s.recoveryRetryCount++;
+  if(s.currentRecoveryRejoin>=0) s.failedTargets.push(s.currentRecoveryRejoin);
+  const nb=nearestBuoy(s); const danger=value('buoyDanger');
+  if(s.recoveryRetryCount<=value('maxRetry')) triggerRecovery(s,`復帰失敗→再計算: ${reason}`,true);
+  else if(danger>0 && nb.d<Math.max(danger*1.5,danger+2)) triggerEscape(s,`復帰連続失敗かつブイ近傍: ${reason}`);
+  else {s.recoveryRetryCount=0; s.failedTargets=[]; triggerRecovery(s,`復帰失敗→保守再探索: ${reason}`,false);}
+}
+function updateNormalRecoveryDecision(s,dt){
+  if(!autoRecovery||s.recoveryMode||s.recoveryCooldown>0||isFinished(s)) return;
+  activateShipPath(s);
+  const proj=projectToPath(s,s.activeGate,true);
+  const g=s.gates[s.activeGate]; if(!g) return;
+  const dGate=dist(s,g); const improve=value('improveMargin');
+  if(dGate < s.bestGateDist-improve){s.bestGateDist=dGate; s.stuckTimer=0;} else s.stuckTimer+=dt;
+  if(proj.d > value('offThreshold')) s.offTimer+=dt; else s.offTimer=0;
+  const danger=value('buoyDanger'); const nb=nearestBuoy(s);
+  if(danger>0 && nb.d<danger){triggerEscape(s,`ブイ危険接近 ${Math.round(nb.d)}m`); return;}
+  if(proj.d > value('emergencyThreshold')){triggerRecovery(s,`緊急逸脱 ${Math.round(proj.d)}m`); return;}
+  if(proj.d > value('offThreshold') && s.offTimer > value('holdTime')){triggerRecovery(s,`横ずれ継続 ${Math.round(proj.d)}m`); return;}
+  if(s.stuckTimer > value('stuckTime') && proj.d > value('softThreshold')){triggerRecovery(s,`次ゲート停滞 ${Math.round(dGate)}m`); return;}
+  s.navMode = proj.d > value('softThreshold') ? NAV_MODE.WARNING : NAV_MODE.NORMAL;
+}
+function monitorTemporaryPath(s,dt){
+  if(!s.recoveryMode || isFinished(s)) return;
+  activateShipPath(s);
+  const proj=projectToPath(s,s.activeGate,true);
+  const g=s.gates[s.activeGate]; if(!g) return;
+  const dGate=dist(s,g); const improve=value('improveMargin');
+  const age=s.time-s.recoveryStartTime; const grace=value('recoveryGrace');
+  if(age<grace){
+    s.bestRecoveryGateDist=Math.min(s.bestRecoveryGateDist,dGate);
+    s.bestRecoveryS=Math.max(s.bestRecoveryS,proj.s);
+    s.recoveryStuckTimer=0; s.recoveryProgressTimer=0; s.recoveryOffTimer=0;
+    s.lastRecoveryMetric=`猶予中 ${age.toFixed(1)}/${grace.toFixed(1)}s / ずれ${Math.round(proj.d)}m`;
+    return;
+  }
+  if(dGate < s.bestRecoveryGateDist-improve){s.bestRecoveryGateDist=dGate; s.recoveryStuckTimer=0;} else s.recoveryStuckTimer+=dt;
+  if(proj.s > s.bestRecoveryS+improve){s.bestRecoveryS=proj.s; s.recoveryProgressTimer=0;} else s.recoveryProgressTimer+=dt;
+  if(proj.d > value('recoveryFailThreshold')) s.recoveryOffTimer+=dt; else s.recoveryOffTimer=0;
+  s.lastRecoveryMetric=`ずれ${Math.round(proj.d)}m / 停滞${s.recoveryStuckTimer.toFixed(1)}s / 進行停滞${s.recoveryProgressTimer.toFixed(1)}s`;
+  const danger=value('buoyDanger'); const nb=nearestBuoy(s);
+  if(s.tempKind!==TEMP_KIND.ESCAPE && danger>0 && nb.d<danger){triggerEscape(s,`復帰中ブイ接近 ${Math.round(nb.d)}m`); return;}
+  if(s.tempKind===TEMP_KIND.ESCAPE) return;
+  if(s.recoveryOffTimer > value('recoveryHoldTime')){handleRecoveryFailed(s,`復帰経路逸脱 ${Math.round(proj.d)}m`); return;}
+  if(s.recoveryStuckTimer > value('recoveryStuckTime')){handleRecoveryFailed(s,'復帰ゲート停滞'); return;}
+  if(s.recoveryProgressTimer > value('recoveryStuckTime')){handleRecoveryFailed(s,'復帰進行なし'); return;}
+  if(s.time-s.recoveryStartTime > value('recoveryMaxTime')){handleRecoveryFailed(s,'復帰時間超過'); return;}
+}
+function currentVelocity(t){
+  const cx=value('currentX'), cy=value('currentY'), gust=value('gust');
+  const gx=gust*Math.sin(0.018*t + 0.4) + 0.35*gust*Math.sin(0.061*t);
+  const gy=0.55*gust*Math.sin(0.023*t + 1.7);
+  return {x:cx+gx, y:cy+gy};
+}
+function minBuoyDist(p){
+  let best=Infinity; const seen=new Set();
+  for(let i=1;i<route.length-1;i++){
+    const key=route[i].base; if(seen.has(key)) continue; seen.add(key);
+    best=Math.min(best,dist(p,route[i]));
+  }
+  return best;
+}
+function makeShip(mode='drift'){
+  mode = 'drift';
+  const s={
+    x:route[0].x, y:route[0].y, psi:angleOf(sub(originalGates[0],route[0])),
+    kappa:0,kappaCmd:0,r:0,activeGate:0,nextOrigIdx:0,gates:originalGates.slice(),pathStart:route[0],path:[],cum:[],totalLen:0,
+    trail:[],time:0,mode,losIntegral:0,drift:{x:0,y:0},driftMeas:{x:0,y:0},debug:null,
+    recoveryMode:false,tempKind:TEMP_KIND.NONE,navMode:NAV_MODE.NORMAL,recoveryGateCount:0,recoveryCooldown:0,modeText:'通常ゲート追従',
+    offTimer:0,stuckTimer:0,bestGateDist:Infinity,recoveryRetryCount:0,recoveryFailures:0,recoveries:0,currentRecoveryRejoin:-1,failedTargets:[],lastRejoin:'-',
+    recoveryStartTime:0,recoveryOffTimer:0,recoveryStuckTimer:0,recoveryProgressTimer:0,bestRecoveryGateDist:Infinity,bestRecoveryS:0,lastRecoveryMetric:'-',
+    metrics:{samples:0,sumAbs:0,maxAbs:0,minBuoy:Infinity,distance:0,yawSum:0,satCount:0,driftErrSum:0}
+  };
+  rebuildShipPath(s,route[0]); activateShipPath(s);
+  return s;
+}
+function updateDriftEstimate(s, prev, dt, ownVel, groundVel, trueCurrent){
+  const source=$('driftSource').value;
+  const maxD=value('driftMax');
+  const tau=Math.max(0.05,value('driftTau'));
+  const alpha=1-Math.exp(-dt/tau);
+  let meas={x:0,y:0};
+  if(source==='gps'){
+    // 実機では GPS対地速度 - 船首方向速度。ここではGPS速度にノイズを加えたものとして扱う。
+    const noise=value('gpsNoise');
+    meas={
+      x:noisy(groundVel.x, noise)-ownVel.x,
+      y:noisy(groundVel.y, noise)-ownVel.y
+    };
+    s.drift.x += alpha*(meas.x-s.drift.x);
+    s.drift.y += alpha*(meas.y-s.drift.y);
+  }else{
+    // GPS速度が弱い/無い場合の代替：横ずれが続く方向を世界座標ベクトルとして積分する。
+    const f=localPathFrame(s);
+    meas={x:s.drift.x + value('driftGain')*f.ey*f.n.x*dt, y:s.drift.y + value('driftGain')*f.ey*f.n.y*dt};
+    s.drift.x = meas.x;
+    s.drift.y = meas.y;
+    // 古い推定を少し忘れる。急カーブ後に前の区間の記憶が残りすぎるのを防ぐ。
+    const leakTau=Math.max(1,tau*6);
+    s.drift.x *= Math.exp(-dt/leakTau);
+    s.drift.y *= Math.exp(-dt/leakTau);
+  }
+  s.drift=limitVector(s.drift,maxD);
+  s.driftMeas=meas;
+  s.metrics.driftErrSum += Math.hypot(s.drift.x-trueCurrent.x, s.drift.y-trueCurrent.y);
+}
+
+function stepShip(s,dt){
+  if(isFinished(s)) return;
+  activateShipPath(s);
+  const prev={x:s.x,y:s.y,psi:s.psi};
+  s.kappaCmd=controlByMode(s,dt,s.mode);
+  if(Math.abs(s.kappaCmd)>=maxKappa()*0.999) s.metrics.satCount++;
+  const tau=Math.max(0.05,value('turnTau'));
+  s.kappa+=(s.kappaCmd-s.kappa)*(1-Math.exp(-dt/tau));
+  s.kappa=clamp(s.kappa,-maxKappa(),maxKappa());
+  const v=value('speed');
+  s.r=v*s.kappa;
+  const cur=currentVelocity(s.time);
+  let ownDx=0, ownDy=0;
+  if(Math.abs(s.r)<1e-9){
+    ownDx = v*Math.cos(s.psi)*dt;
+    ownDy = v*Math.sin(s.psi)*dt;
+    s.x += ownDx + cur.x*dt;
+    s.y += ownDy + cur.y*dt;
+  }else{
+    const p0=s.psi, p1=wrap(p0+s.r*dt);
+    ownDx = (v/s.r)*(Math.sin(p1)-Math.sin(p0));
+    ownDy = -(v/s.r)*(Math.cos(p1)-Math.cos(p0));
+    s.x += ownDx + cur.x*dt;
+    s.y += ownDy + cur.y*dt;
+    s.psi=p1;
+  }
+  const ownVel={x:ownDx/dt, y:ownDy/dt};
+  const groundVel={x:(s.x-prev.x)/dt, y:(s.y-prev.y)/dt};
+  updateDriftEstimate(s,prev,dt,ownVel,groundVel,cur);
+  s.time+=dt;
+  s.recoveryCooldown=Math.max(0,s.recoveryCooldown-dt);
+  passGate(s,prev);
+  if(s.recoveryMode) monitorTemporaryPath(s,dt); else updateNormalRecoveryDecision(s,dt);
+  if(!s.recoveryMode && !isFinished(s)) s.modeText = s.navMode===NAV_MODE.WARNING ? 'WARNING: 通常追従で復帰試行中' : '通常ゲート追従';
+  activateShipPath(s);
+  const dbg=s.debug || localPathFrame(s);
+  const ey = Number.isFinite(dbg.ey) ? dbg.ey : localPathFrame(s).ey;
+  s.metrics.samples++;
+  s.metrics.sumAbs += Math.abs(ey);
+  s.metrics.maxAbs = Math.max(s.metrics.maxAbs, Math.abs(ey));
+  s.metrics.minBuoy = Math.min(s.metrics.minBuoy, minBuoyDist(s));
+  s.metrics.distance += dist(prev,s);
+  s.metrics.yawSum += Math.abs(wrap(s.psi-prev.psi));
+  if(s.trail.length===0 || dist(s.trail[s.trail.length-1],s)>5) s.trail.push({x:s.x,y:s.y});
+}
+function runOffline(mode){
+  const s=makeShip(mode);
+  const maxTime=value('maxTime');
+  const dt=0.2;
+  while(s.time<maxTime && !isFinished(s)){ stepShip(s,dt); }
+  return summarizeRun(s);
+}
+function summarizeRun(s){
+  const m=s.metrics;
+  return {
+    mode:s.mode, success:isFinished(s), pass:s.nextOrigIdx, total:originalGates.length, recoveries:s.recoveries, recoveryFailures:s.recoveryFailures,
+    time:s.time, maxAbs:m.maxAbs, meanAbs:m.samples?m.sumAbs/m.samples:0, minBuoy:m.minBuoy,
+    distance:m.distance, yawSum:m.yawSum, satCount:m.satCount, trail:s.trail.slice(), final:{x:s.x,y:s.y,psi:s.psi}
+  };
+}
+function rebuildScenario(){
+  makeRoute(); buildOriginalGates(); computeView();
+}
+function resetSim(){
+  rebuildScenario();
+  sim=makeShip('drift');
+  sim.trail.push({x:sim.x,y:sim.y});
+  compareRuns=[];
+  running=false; $('runBtn').textContent='開始'; $('autoRecoveryBtn').textContent=autoRecovery?'自動復帰 ON':'自動復帰 OFF';
+  drawAll(); updateUI();
+}
+function computeView(){
+  const all=[...route,...originalGates];
+  const xs=all.map(p=>p.x), ys=all.map(p=>p.y);
+  const pad=value('localArm') || 250;
+  const minX=Math.min(...xs)-pad, maxX=Math.max(...xs)+pad;
+  const minY=Math.min(...ys)-pad, maxY=Math.max(...ys)+pad;
+  view.cx=(minX+maxX)/2; view.cy=(minY+maxY)/2; view.span=Math.max(maxX-minX,maxY-minY);
+}
+function X(x){return canvas.clientWidth/2+(x-view.cx)*view.scale;}
+function Y(y){return canvas.clientHeight/2-(y-view.cy)*view.scale;}
+function S(d){return d*view.scale;}
+function drawAll(){
+  if(!ctx || route.length===0) return;
+  const w=canvas.clientWidth, h=canvas.clientHeight;
+  view.scale=Math.min(w,h)*0.90/view.span;
+  ctx.clearRect(0,0,w,h); ctx.fillStyle='#8edbea'; ctx.fillRect(0,0,w,h);
+  drawGrid(500);
+  drawPath(originalPath,'#94a3b8',2,[8,6],0.50);
+  if(sim && sim.path) drawPath(sim.path,'#f7d86a',4,[],0.90); else drawPath(path,'#f7d86a',3,[],0.88);
+  drawPath(route,'#ffffff',2,[8,6],0.40);
+  drawLocalLabels();
+  for(const group of eventGroups) drawBuoyGroup(group);
+  const gateList = sim && sim.gates ? sim.gates : originalGates;
+  for(const g of gateList) drawGate(g);
+  for(const run of compareRuns) drawTrail(run.trail, run.color || modeColors[run.mode] || '#111827', 3, 0.78);
+  if(sim){
+    drawTrail(sim.trail, '#2563eb', 4, 0.95);
+    if(sim.debug) drawDebug(sim.debug);
+    drawShip(sim);
+  }
+  drawCurrentArrow();
+  drawDriftArrow();
+}
+function drawGrid(step){
+  ctx.save(); ctx.strokeStyle='rgba(255,255,255,.22)'; ctx.lineWidth=1;
+  const minX=view.cx-canvas.clientWidth/(2*view.scale), maxX=view.cx+canvas.clientWidth/(2*view.scale);
+  const minY=view.cy-canvas.clientHeight/(2*view.scale), maxY=view.cy+canvas.clientHeight/(2*view.scale);
+  for(let x=Math.floor(minX/step)*step;x<=maxX;x+=step){ctx.beginPath();ctx.moveTo(X(x),Y(minY));ctx.lineTo(X(x),Y(maxY));ctx.stroke();}
+  for(let y=Math.floor(minY/step)*step;y<=maxY;y+=step){ctx.beginPath();ctx.moveTo(X(minX),Y(y));ctx.lineTo(X(maxX),Y(y));ctx.stroke();}
+  ctx.restore();
+}
+function drawPath(pts,color,lw,dash=[],alpha=1){
+  if(!pts || pts.length<2) return;
+  ctx.save(); ctx.globalAlpha=alpha; ctx.strokeStyle=color; ctx.lineWidth=lw; ctx.setLineDash(dash); ctx.lineJoin='round'; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(X(pts[0].x),Y(pts[0].y));
+  for(let i=1;i<pts.length;i++) ctx.lineTo(X(pts[i].x),Y(pts[i].y));
+  ctx.stroke(); ctx.restore();
+}
+function drawTrail(pts,color,lw,alpha){ drawPath(pts,color,lw,[],alpha); }
+
+function drawLocalLabels(){
+  if(route.length<2) return;
+  ctx.save();
+  ctx.font='13px system-ui';
+  ctx.fillStyle='rgba(15,23,42,.86)';
+  const shown=new Set();
+  for(const p of route){
+    if(shown.has(p.base)) continue;
+    shown.add(p.base);
+    ctx.beginPath(); ctx.arc(X(p.x),Y(p.y),Math.max(4,S(3)),0,Math.PI*2); ctx.fill();
+    ctx.fillText(p.base, X(p.x)+8, Y(p.y)-8);
+  }
+  ctx.restore();
+}
+
+function drawBuoyGroup(g){
+  ctx.save();
+  ctx.strokeStyle='rgba(239,68,68,.35)'; ctx.lineWidth=2; ctx.setLineDash([6,5]);
+  ctx.beginPath(); ctx.arc(X(g.buoy.x),Y(g.buoy.y),Math.max(2,S(g.clear)),0,Math.PI*2); ctx.stroke();
+  ctx.fillStyle='#ef4444'; ctx.beginPath(); ctx.arc(X(g.buoy.x),Y(g.buoy.y),Math.max(4,S(2.0)),0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#7f1d1d'; ctx.font='12px system-ui'; ctx.fillText(g.base, X(g.buoy.x)+7, Y(g.buoy.y)-7);
+  ctx.restore();
+}
+function drawGate(g){
+  const f=gateFrame(g); let col='#22c55e', lw=3;
+  if(g.kind==='align'){col='#fb923c';lw=2.5;} if(g.kind===TEMP_KIND.RECOVERY){col='#a855f7';lw=3.5;} if(g.kind===TEMP_KIND.ESCAPE){col='#dc2626';lw=3.5;} if(g.kind==='goal'){col='#2563eb';lw=4;}
+  ctx.save(); ctx.strokeStyle=col; ctx.lineWidth=lw;
+  const half=4.2;
+  ctx.beginPath(); ctx.moveTo(X(g.x-f.px*half),Y(g.y-f.py*half)); ctx.lineTo(X(g.x+f.px*half),Y(g.y+f.py*half)); ctx.stroke();
+  ctx.fillStyle=col; ctx.beginPath(); ctx.arc(X(g.x),Y(g.y),Math.max(2.4,S(1.1)),0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function drawShip(s){
+  ctx.save(); ctx.translate(X(s.x),Y(s.y)); ctx.rotate(-s.psi);
+  const L=Math.max(11,S(8)), W=Math.max(7,S(4));
+  ctx.fillStyle='#111827'; ctx.strokeStyle='#ffffff'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(L,0); ctx.lineTo(-L*0.7,-W); ctx.lineTo(-L*0.35,0); ctx.lineTo(-L*0.7,W); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function drawDebug(d){
+  if(!d) return;
+  ctx.save();
+  if(d.p0){
+    ctx.strokeStyle='#8b5cf6'; ctx.lineWidth=2; ctx.setLineDash([7,5]);
+    ctx.beginPath(); ctx.moveTo(X(sim.x),Y(sim.y)); ctx.lineTo(X(d.p0.x),Y(d.p0.y)); ctx.stroke();
+    ctx.fillStyle='#8b5cf6'; ctx.beginPath(); ctx.arc(X(d.p0.x),Y(d.p0.y),5,0,Math.PI*2); ctx.fill();
+  }
+  const target=d.target || d.p1;
+  if(target){ctx.fillStyle='#f97316'; ctx.beginPath(); ctx.arc(X(target.x),Y(target.y),5,0,Math.PI*2); ctx.fill();}
+  if(Number.isFinite(d.psiRef)){
+    const q={x:sim.x+70*Math.cos(d.psiRef), y:sim.y+70*Math.sin(d.psiRef)};
+    ctx.strokeStyle='#7c3aed'; ctx.lineWidth=3; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(X(sim.x),Y(sim.y)); ctx.lineTo(X(q.x),Y(q.y)); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawCurrentArrow(){
+  const c=currentVelocity(sim?sim.time:0);
+  const mag=Math.hypot(c.x,c.y);
+  const px=25, py=canvas.clientHeight-38;
+  ctx.save(); ctx.translate(px,py);
+  ctx.fillStyle='rgba(255,255,255,.78)'; ctx.fillRect(-10,-26,170,42);
+  ctx.fillStyle='#0f172a'; ctx.font='12px system-ui'; ctx.fillText(`流れ ${mag.toFixed(2)} m/s`,0,-8);
+  const scale=34;
+  ctx.strokeStyle='#0f172a'; ctx.fillStyle='#0f172a'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(0,8); ctx.lineTo(c.x*scale, -c.y*scale+8); ctx.stroke();
+  ctx.beginPath(); ctx.arc(c.x*scale, -c.y*scale+8,4,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function drawDriftArrow(){
+  if(!sim || sim.mode!=='drift') return;
+  const d=sim.drift || {x:0,y:0};
+  const mag=Math.hypot(d.x,d.y);
+  const px=25, py=canvas.clientHeight-88;
+  ctx.save(); ctx.translate(px,py);
+  ctx.fillStyle='rgba(236,253,245,.84)'; ctx.fillRect(-10,-26,200,42);
+  ctx.fillStyle='#064e3b'; ctx.font='12px system-ui'; ctx.fillText(`推定外乱 ${mag.toFixed(2)} m/s`,0,-8);
+  const scale=34;
+  ctx.strokeStyle='#047857'; ctx.fillStyle='#047857'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(0,8); ctx.lineTo(d.x*scale, -d.y*scale+8); ctx.stroke();
+  ctx.beginPath(); ctx.arc(d.x*scale, -d.y*scale+8,4,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function updateUI(){
+  for(const id of controlIds){
+    const el=$(id), val=$(`${id}Val`); if(val) val.textContent = Number(el.value).toFixed(el.step && Number(el.step)<1 ? 2 : 0);
+  }
+  if(!sim) return;
+  const dbg=sim.debug || localPathFrame(sim);
+  const m=sim.metrics;
+  $('modeInfo').textContent=`${sim.navMode} / ${sim.modeText||'Drift Vector LOS'}${autoRecovery?'':' / 自動OFF'}`;
+  $('gateInfo').textContent=isFinished(sim)?'完了':`${sim.activeGate+1}/${sim.gates.length} ${sim.gates[sim.activeGate]?.label||''}`;
+  $('eyInfo').textContent=`${(dbg.ey||0).toFixed(1)} m`;
+  $('timeInfo').textContent=`${sim.time.toFixed(1)} s`;
+  $('maxOffInfo').textContent=`${m.maxAbs.toFixed(1)} m`;
+  $('meanOffInfo').textContent=`${(m.samples?m.sumAbs/m.samples:0).toFixed(1)} m`;
+  $('passInfo').textContent=`${sim.nextOrigIdx}/${originalGates.length} (${(100*sim.nextOrigIdx/originalGates.length).toFixed(0)}%)`;
+  $('rejoinInfo').textContent=sim.lastRejoin || '-';
+  $('recoveryInfo').textContent=`復帰${sim.recoveries} / 失敗${sim.recoveryFailures} / ${sim.lastRecoveryMetric||'-'}`;
+  $('minBuoyInfo').textContent=`${m.minBuoy.toFixed(1)} m`;
+  const cur=currentVelocity(sim.time);
+  $('currentInfo').textContent=`(${cur.x.toFixed(2)}, ${cur.y.toFixed(2)})`;
+  $('driftInfo').textContent=`(${sim.drift.x.toFixed(2)}, ${sim.drift.y.toFixed(2)})`;
+  const gf=value('gateRadiusFactor');
+  $('radiusInfo').textContent=`${Rgate().toFixed(1)} / ${Rmin().toFixed(1)} m`;
+  $('marginInfo').textContent=`${(100*(1-1/gf)).toFixed(0)}%`;
+}
+function renderCompareTable(){
+  const tbody=$('compareTable').querySelector('tbody');
+  if(compareRuns.length===0){tbody.innerHTML='<tr><td colspan="8" style="text-align:left;color:#94a3b8">「半径倍率を比較」を押すと表示します。</td></tr>'; return;}
+  tbody.innerHTML=compareRuns.map(r=>`<tr>
+    <td>${r.label || modeNames[r.mode] || r.mode}</td><td>${r.success?'OK':'未完'} ${r.pass}/${r.total}<br>復帰${r.recoveries||0}</td><td>${r.maxAbs.toFixed(1)}m</td><td>${r.meanAbs.toFixed(1)}m</td>
+    <td>${r.minBuoy.toFixed(1)}m</td><td>${(r.distance/1000).toFixed(2)}km</td><td>${r.time.toFixed(0)}s</td><td>${deg(r.yawSum).toFixed(0)}deg</td>
+  </tr>`).join('');
+}
+function stepAnimated(realDt){
+  if(!sim) return;
+  let remain=realDt*value('timeScale');
+  const maxSub=0.20; let guard=0;
+  while(remain>1e-9 && guard++<1000 && !isFinished(sim)){
+    const dt=Math.min(maxSub,remain); remain-=dt; stepShip(sim,dt);
+  }
+  if(isFinished(sim)){ running=false; $('runBtn').textContent='開始'; }
+}
+function loop(now){
+  const dt=Math.min(0.1,(now-lastFrame)/1000); lastFrame=now;
+  if(running) stepAnimated(dt);
+  drawAll(); updateUI();
+  requestAnimationFrame(loop);
+}
+function compareAll(){
+  rebuildScenario();
+  compareRuns=[runOffline('drift')];
+  renderCompareTable();
+  drawAll();
+}
+function compareRadiusFactors(){
+  const savedFactor=$('gateRadiusFactor').value;
+  const savedMode='drift';
+  const colors=['#0f172a','#7c3aed','#be123c','#047857','#f97316','#2563eb'];
+  const factors=[1.00,1.15,1.30,1.50,1.80,2.20];
+  compareRuns=[];
+  for(let i=0;i<factors.length;i++){
+    $('gateRadiusFactor').value=factors[i].toFixed(2);
+    rebuildScenario();
+    const r=runOffline(savedMode);
+    r.label=`Rgate×${factors[i].toFixed(2)}`;
+    r.color=colors[i%colors.length];
+    r.gateRadiusFactor=factors[i];
+    compareRuns.push(r);
+  }
+  $('gateRadiusFactor').value=savedFactor;
+  rebuildScenario();
+  sim=makeShip(savedMode);
+  sim.trail.push({x:sim.x,y:sim.y});
+  renderCompareTable();
+  drawAll(); updateUI();
+}
+function lateralDisturb(){
+  if(!sim) return;
+  const d=50;
+  const f=localPathFrame(sim);
+  sim.x += f.n.x*d;
+  sim.y += f.n.y*d;
+  sim.trail.push({x:sim.x,y:sim.y});
+}
+
+$('runBtn').addEventListener('click',()=>{running=!running; $('runBtn').textContent=running?'一時停止':'開始'; lastFrame=performance.now();});
+$('stepBtn').addEventListener('click',()=>{if(!sim) resetSim(); stepAnimated(0.25); drawAll(); updateUI();});
+$('resetBtn').addEventListener('click',resetSim);
+$('radiusCompareBtn').addEventListener('click',compareRadiusFactors);
+$('disturbBtn').addEventListener('click',lateralDisturb);
+$('manualRecoverBtn').addEventListener('click',()=>{ if(sim){ triggerRecovery(sim,'手動'); drawAll(); updateUI(); } });
+$('autoRecoveryBtn').addEventListener('click',()=>{ autoRecovery=!autoRecovery; $('autoRecoveryBtn').textContent=autoRecovery?'自動復帰 ON':'自動復帰 OFF'; updateUI(); });
+$('driftSource').addEventListener('change',()=>{ if(sim){ sim.drift={x:0,y:0}; }});
+for(const id of controlIds){
+  $(id).addEventListener('input',()=>{ updateUI(); });
+  if(['rmin','gateRadiusFactor','localArm','clearance','gateCount','arcScale','alignCount','alignLength'].includes(id)){
+    $(id).addEventListener('change',resetSim);
+  }
+}
+
+resize(); resetSim(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
